@@ -1,0 +1,164 @@
+# multica-pr-autopilot
+
+A deterministic, evidence-gated PR delivery, read-only AI code review, batch merge-review, and Feishu decision-bridge engine built for [Multica](https://github.com/multica-ai/multica).
+
+Instead of trusting prompts or letting review bots mutate repositories and credentials, `multica-pr-autopilot` enforces **cryptographic SHA-256 context pinning**, **bubblewrap (`bwrap`) read-only reviewer sandboxes**, **SQLite transactional intent before outbound writes**, **bounded 2-round rework with automatic handback**, and **human-in-the-loop drag-to-merge / Feishu card approval**.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Ingress["Ingress & Human Decisions"]
+        F["Feishu WS Ingress<br/>(feishu_tasks.py)"] --> R["Durable Relay<br/>(relay.py)"]
+        D["Feishu Interactive Card<br/>(decisions.py)"] --> R
+    end
+
+    subgraph Delivery["Stage 1: Delivery & Hygiene"]
+        H["Member Handoff / Bundle<br/>(prepare_handoff_bundle.py)"] --> DEV["Delivery Bot<br/>(instructions/delivery.md)"]
+        DEV -->|"pr-delivery receipt"| TR["TeamReview Controller<br/>(team_review.py)"]
+        TR -->|"Conflict Preview"| PC["PR Conflict Preview<br/>(pr_conflicts.py)"]
+        TR -->|"Local Diff & Key Gate"| BL["Local Baseline Check"]
+    end
+
+    subgraph Review["Stage 2: Read-Only Sandbox Review"]
+        TR -->|"Freeze Mirror Refs + SHA-256"| BW["bwrap Sandbox<br/>(public-bot-runtime.py)"]
+        BW -->|"stdio MCP"| MCP["review-read-tools.py<br/>+ review-proof.py"]
+        MCP -->|"pr-review receipt"| TR
+        TR -->|"Rework <= 2 rounds"| DEV
+        TR -->|"Rework > 2 rounds"| HB["Handback to Last Pusher<br/>(review-handback)"]
+    end
+
+    subgraph Merge["Stage 3: Merge Review & Approved Merge"]
+        TR -->|"pass"| MR["Batch Merge Review (1-4 PRs)<br/>(merge_review.py)"]
+        MR -->|"merge-review receipt"| AM["Approved Merge / Drag-to-Done<br/>(approved_merge.py)"]
+        AM -->|"Conflict / Failed CI"| DEV
+        AM -->|"Squash Merge + CAS"| DONE["Done (Verified)"]
+    end
+```
+
+---
+
+## Core Capabilities
+
+### 1. PR Conflict Preview (`pr_conflicts.py`)
+- Computes `git merge-tree --write-tree` previews in an isolated bare scratch repo with `alternates` pointing to the local bare mirror (never mutating shared refs).
+- Previews both direct conflicts against the target branch and pairwise/additional conflicts caused by earlier open PRs targeting the same base branch.
+
+### 2. Bounded 2-Round Review + Automatic Handback (`team_review.py`, `review_evidence.py`, `review_notices.py`)
+- **Single-PR Claiming & Context Pinning**: Fetches PR `base`, `head`, and `policy` commits into a private bare mirror (`refs/autopilot-review/<claim>/{base,head,policy}`), hashes `REVIEW.md` and the frozen review context JSON, and verifies GitHub branch/PR alignment.
+- **Local Baseline Check**: Fast bare-repo preflight checking whitespace/conflict markers, oversized blobs/LFS pointers (> 10 MiB), private key headers, and configurable `restricted_paths` without burning cloud CI queries.
+- **Bounded Rework Loop**: Tracks prior blocking findings by stable ID across cycles. After **2** locally-fixable rework rounds (`REWORK_LIMIT = 2`), any remaining blockers trigger an automatic `review-handback` to the last human/agent pusher instead of looping infinitely.
+- **Quiet Delivery Notices**: Optional, deduplicated `review_notices.py` hints (using `<!-- review-notice:<sha256> -->` markers) when a delivery run finishes without a valid `pr-delivery` receipt, with configurable grace periods and agent-mention suppression.
+
+### 3. Batch Merge Review & Drag-to-Merge with Auto-Rebase Recovery (`merge_review.py`, `approved_merge.py`)
+- **Joint Batch Merge Review**: Coalesces 1–4 approved PRs (`batch_size`, `batch_window_seconds`), precomputes pairwise and sequential virtual squash `git merge-tree` results, and dispatches one read-only batch review to catch cross-PR semantic/schema/route coupling.
+- **Approved Merge & Drag-to-Done**: Supports risk-based auto-merge, owner comment approval, and drag-to-Done approval (`approved_merge.py`).
+- **Auto Conflict/CI Recovery**: If a human drags a ticket to Done and GitHub rejects the squash merge (moved base conflict, dirty mergeability, or failed checks), the controller automatically bounces the ticket back to the delivery stage with a diagnostic `handoff_note` so the delivery bot rebases and updates the PR.
+
+### 4. Feishu WebSocket Card Decision Bridge (`decisions.py`, `feishu_tasks.py`, `deploy/feishu-direct-personal-decisions.patch`)
+- **Single-Consumer WS Bridge**: Piggybacks on an existing Feishu SDK WebSocket connection without spawning duplicate consumers.
+- **Durable Intent & CAS**: Commits card actions (`approve`, `reject`, `defer`) to SQLite inside the 3-second callback window, validates operator `open_id`, `tenant_key`, `app_id`, `expected_revision`, and proposal hash before mutating Multica issues, and marks interrupted writes as `uncertain` instead of blindly replaying.
+
+### 5. Bubblewrap (`bwrap`) Read-Only Reviewer Sandbox (`wrappers/`)
+- Masks `$HOME` and `/tmp` with `--tmpfs`, unshares IPC/UTS namespaces, scrubs ambient `MULTICA_TOKEN` and `LD_*` variables, and blocks arbitrary shell/edit execution (`reviewer-codex.sh`, `reviewer-agy.sh`, `reviewer-claude.py`).
+- Exposes read-only bare mirror access solely through the `autopilot_review` stdio MCP server (`wrappers/review-read-tools.py`) and cryptographic proof verifier (`wrappers/review-proof.py`), with `core.hooksPath=/dev/null`, `core.fsmonitor=false`, `--no-ext-diff`, and `--no-textconv`.
+
+---
+
+## Repository Structure
+
+| Path | Purpose |
+| --- | --- |
+| `relay.py` | Core durable SQLite event relay, Multica CLI/API wrapper, and job state machine |
+| `team_review.py` | Stage-1 PR review dispatcher, mirror materializer, baseline gate, and 2-round handback controller |
+| `merge_review.py` | Joint 1–4 PR batch merge-review lane with sequential `merge-tree` simulation |
+| `approved_merge.py` | Risk-based auto-merge, owner drag-to-Done, and failed-merge recovery |
+| `pr_conflicts.py` | Non-mutating `git merge-tree` conflict preview against base and older open PRs |
+| `review_evidence.py` | `review-evidence/v1` structural contract validator & scope-hash tamper guard |
+| `review_notices.py` | Deduplicated delivery/CI diagnostic notice publisher |
+| `decisions.py` | Feishu interactive card approval bridge with revision CAS |
+| `feishu_tasks.py` | Authenticated owner DM task ingress, status queries, and response outbox |
+| `ci_control.py` | Standalone CI/merge controller for isolated acceptance workflows |
+| `workflow_contract.py` | Read-only Multica workflow drift auditor & snapshotted `--apply` updater |
+| `flow_contract.py` | Machine-checkable 54-node specification generator (`config/flow-contract.json`) |
+| `manage.py` | Workspace bootstrapper for personal Multica agents, workflows, and autopilots |
+| `source_skills.py` | Commit-pinned skill manifest & verification helper |
+| `wrappers/` | `bwrap` runtime wrappers, `autopilot_review` stdio MCP server, `review-proof.py`, and cutover preflight |
+| `templates/` | Reusable `REVIEW.md`, GitHub Actions `pr-check.yml`, and `workflow-spec.json` |
+| `tools/` | `check_delivery_skill.py`, `prepare_handoff_bundle.py`, and evidence replay utilities |
+| `instructions/` | Role & skill prompt contracts (`delivery.md`, `pr-reviewer.md`, `merge-reviewer.md`, `member-handoff.md`, `review-evidence/`) |
+| `config/` | Example configurations (`team-review.example.json`, `relay.example.json`, `rules.json`, `flow-contract.json`) |
+| `deploy/` | Patch for integrating personal decisions & task ingress into a Feishu WS service |
+
+---
+
+## Quickstart
+
+### Prerequisites
+- Python 3.11+
+- Git 2.38+ (for `git merge-tree --write-tree`)
+- Multica CLI (`MULTICA_CLI_PATH`) and GitHub CLI (`gh`) authenticated on the controller host
+- Linux with `bubblewrap` (`bwrap`) for the production reviewer sandbox wrappers
+
+### 1. Copy & Customize Configuration
+
+```bash
+cp config/team-review.example.json config/team-review.json
+cp config/relay.example.json config/relay.json
+```
+
+Edit `config/team-review.json` with your Multica profile, workspace UUID, agent UUIDs, private SQLite path, mirror root, `restricted_paths`, and repository bindings.
+
+Set environment variables for the runtime CLI and wrapper identities as needed:
+
+```bash
+export MULTICA_CLI_PATH=/usr/local/bin/multica
+export AUTOPILOT_WORKSPACE_ID=your-workspace-uuid
+export AUTOPILOT_DELIVERY_AGENT_ID=your-delivery-agent-uuid
+export AUTOPILOT_REVIEWER_AGENT_ID=your-reviewer-agent-uuid
+```
+
+### 2. Install Repository Templates
+
+Copy `templates/REVIEW.md` to your target repository's main branch (`REVIEW.md`) and `templates/pr-check.yml` to `.github/workflows/pr-check.yml`. You can customize blocked asset directories via the `RESTRICTED_PATHS` environment variable (defaults to `restricted-assets,restricted_assets`).
+
+### 3. Audit Your Multica Workflow Contract
+
+```bash
+python3 workflow_contract.py --check \
+  --config config/team-review.json \
+  --project <PROJECT_UUID>
+```
+
+### 4. Validate Delivery Skill & Prepare Handoffs
+
+```bash
+# Validate instructions/delivery.md frontmatter, schema table, and 6,000-char budget
+python3 tools/check_delivery_skill.py
+
+# Prepare a sanitized incremental Git bundle for air-gapped / private-tree handoffs
+python3 tools/prepare_handoff_bundle.py \
+  --repo /path/to/clean-repo \
+  --issue TASK-123 \
+  --target-branch main \
+  --output-bundle ./handoff.bundle \
+  --output-comment ./handoff.md \
+  --test-summary "Unit tests passed"
+```
+
+### 5. Run the Test Suite
+
+```bash
+python3 -m unittest discover -s tests -p 'test_*.py' -v
+python3 -m unittest discover -s demo -v
+```
+
+> **Note**: Tests covering live Feishu SDK WebSocket frame handling (`tests/test_ws_cards.py`) skip automatically if `lark_oapi` is not installed in the active Python environment.
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).

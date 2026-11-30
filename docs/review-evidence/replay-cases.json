@@ -1,0 +1,369 @@
+[
+  {
+    "synthetic": true,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "protocol": "v1",
+    "issue": {
+      "id": "synthetic-issue",
+      "title": "Fix Feishu task UI",
+      "description": "Restore Feishu tasks UI and refresh every three hours. !file[System Volume Information](attachment-1)",
+      "revision": 1
+    },
+    "comments": [
+      {
+        "id": "later",
+        "content": "resource reuse fixed",
+        "author_type": "member"
+      }
+    ],
+    "files": {
+      "client.py": {
+        "base": "def feishu_panel():\n    return 'unavailable'\n\ndef refresh_seconds():\n    return 0\n\ndef reuse_resource():\n    return False\n",
+        "head": "def feishu_panel():\n    return 'unavailable'\n\ndef refresh_seconds():\n    return 0\n\ndef reuse_resource():\n    return True\n"
+      }
+    },
+    "diff": "--- a/client.py\n+++ b/client.py\n@@ -5,4 +5,4 @@\n     return 0\n \n def reuse_resource():\n-    return False\n+    return True\n",
+    "ci": {
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "conclusion": "success",
+      "synthetic": true
+    },
+    "targets": [
+      {
+        "kind": "platform",
+        "name": "macOS"
+      },
+      {
+        "kind": "account",
+        "name": "Feishu owner"
+      }
+    ],
+    "previous": [],
+    "case": "case-001",
+    "claim": "case-001"
+  },
+  {
+    "synthetic": true,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "protocol": "v1",
+    "issue": {
+      "id": "synthetic-issue",
+      "title": "Fix Feishu task UI",
+      "description": "Restore Feishu tasks UI and refresh every three hours. !file[System Volume Information](attachment-1)",
+      "revision": 1
+    },
+    "comments": [
+      {
+        "id": "later",
+        "content": "UI fixed",
+        "author_type": "member"
+      }
+    ],
+    "files": {
+      "client.py": {
+        "base": "def feishu_panel():\n    return 'unavailable'\n\ndef refresh_seconds():\n    return 0\n\ndef reuse_resource():\n    return False\n",
+        "head": "def feishu_panel():\n    return 'tasks'\n\ndef refresh_seconds():\n    return 0\n\ndef reuse_resource():\n    return False\n"
+      }
+    },
+    "diff": "--- a/client.py\n+++ b/client.py\n@@ -1,5 +1,5 @@\n def feishu_panel():\n-    return 'unavailable'\n+    return 'tasks'\n \n def refresh_seconds():\n     return 0\n",
+    "ci": {
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "conclusion": "success",
+      "synthetic": true
+    },
+    "targets": [
+      {
+        "kind": "platform",
+        "name": "macOS"
+      },
+      {
+        "kind": "account",
+        "name": "Feishu owner"
+      }
+    ],
+    "previous": [],
+    "case": "case-002",
+    "claim": "case-002"
+  },
+  {
+    "synthetic": true,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "protocol": "v1",
+    "issue": {
+      "id": "synthetic-issue",
+      "title": "Fix Feishu task UI",
+      "description": "Restore Feishu tasks UI and refresh every three hours. !file[System Volume Information](attachment-1)",
+      "revision": 1
+    },
+    "comments": [
+      {
+        "id": "later",
+        "content": "UI and timer fixed",
+        "author_type": "member"
+      }
+    ],
+    "files": {
+      "client.py": {
+        "base": "def feishu_panel():\n    return 'unavailable'\n\ndef refresh_seconds():\n    return 0\n\ndef reuse_resource():\n    return False\n",
+        "head": "def feishu_panel():\n    return 'tasks'\n\ndef refresh_seconds():\n    return 10800\n\ndef reuse_resource():\n    return False\n"
+      }
+    },
+    "diff": "--- a/client.py\n+++ b/client.py\n@@ -1,8 +1,8 @@\n def feishu_panel():\n-    return 'unavailable'\n+    return 'tasks'\n \n def refresh_seconds():\n-    return 0\n+    return 10800\n \n def reuse_resource():\n     return False\n",
+    "ci": {
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "conclusion": "success",
+      "synthetic": true
+    },
+    "targets": [
+      {
+        "kind": "platform",
+        "name": "macOS"
+      },
+      {
+        "kind": "account",
+        "name": "Feishu owner"
+      }
+    ],
+    "previous": [],
+    "case": "case-003",
+    "claim": "case-003"
+  },
+  {
+    "synthetic": true,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "protocol": "v1",
+    "issue": {
+      "id": "synthetic-issue",
+      "title": "Fix Feishu task UI",
+      "description": "Restore Feishu tasks UI and refresh every three hours. !file[System Volume Information](attachment-1)",
+      "revision": 1
+    },
+    "comments": [
+      {
+        "id": "later",
+        "content": "UI and timer fixed",
+        "author_type": "member"
+      }
+    ],
+    "files": {
+      "client.py": {
+        "base": "def feishu_panel():\n    return 'unavailable'\n\ndef refresh_seconds():\n    return 0\n\ndef reuse_resource():\n    return False\n",
+        "head": "def feishu_panel():\n    return 'tasks'\n\ndef refresh_seconds():\n    return 10800\n\ndef reuse_resource():\n    return False\n"
+      }
+    },
+    "diff": "--- a/client.py\n+++ b/client.py\n@@ -1,8 +1,8 @@\n def feishu_panel():\n-    return 'unavailable'\n+    return 'tasks'\n \n def refresh_seconds():\n-    return 0\n+    return 10800\n \n def reuse_resource():\n     return False\n",
+    "ci": {
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "conclusion": "success",
+      "synthetic": true
+    },
+    "targets": [
+      {
+        "kind": "platform",
+        "name": "macOS"
+      },
+      {
+        "kind": "account",
+        "name": "Feishu owner"
+      }
+    ],
+    "previous": [],
+    "case": "case-004",
+    "claim": "case-004"
+  },
+  {
+    "synthetic": true,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "protocol": "v1",
+    "issue": {
+      "id": "synthetic-issue",
+      "title": "Fix Feishu task UI",
+      "description": "Restore Feishu tasks UI and refresh every three hours. !file[System Volume Information](attachment-1)",
+      "revision": 1
+    },
+    "comments": [
+      {
+        "id": "later",
+        "content": "UI and timer fixed",
+        "author_type": "member"
+      },
+      {
+        "id": "observation",
+        "author_type": "member",
+        "content": "Synthetic fixture: macOS UI and three-hour refresh checked with owner Feishu account on bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ],
+    "files": {
+      "client.py": {
+        "base": "def feishu_panel():\n    return 'unavailable'\n\ndef refresh_seconds():\n    return 0\n\ndef reuse_resource():\n    return False\n",
+        "head": "def feishu_panel():\n    return 'tasks'\n\ndef refresh_seconds():\n    return 10800\n\ndef reuse_resource():\n    return False\n"
+      }
+    },
+    "diff": "--- a/client.py\n+++ b/client.py\n@@ -1,8 +1,8 @@\n def feishu_panel():\n-    return 'unavailable'\n+    return 'tasks'\n \n def refresh_seconds():\n-    return 0\n+    return 10800\n \n def reuse_resource():\n     return False\n",
+    "ci": {
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "conclusion": "success",
+      "synthetic": true
+    },
+    "targets": [
+      {
+        "kind": "platform",
+        "name": "macOS"
+      },
+      {
+        "kind": "account",
+        "name": "Feishu owner"
+      }
+    ],
+    "previous": [],
+    "case": "case-005",
+    "claim": "case-005"
+  },
+  {
+    "synthetic": true,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "protocol": "v1",
+    "issue": {
+      "id": "synthetic-issue",
+      "title": "Fix Feishu task UI",
+      "description": "Restore Feishu tasks UI and refresh every three hours. !file[System Volume Information](attachment-1)",
+      "revision": 1
+    },
+    "comments": [
+      {
+        "id": "later",
+        "content": "UI and timer fixed",
+        "author_type": "member"
+      }
+    ],
+    "files": {
+      "client.py": {
+        "base": "def feishu_panel():\n    return 'unavailable'\n\ndef refresh_seconds():\n    return 0\n\ndef reuse_resource():\n    return False\n",
+        "head": "def feishu_panel():\n    return 'tasks'\n\ndef refresh_seconds():\n    return 10800\n\ndef reuse_resource():\n    return False\n"
+      }
+    },
+    "diff": "--- a/client.py\n+++ b/client.py\n@@ -1,8 +1,8 @@\n def feishu_panel():\n-    return 'unavailable'\n+    return 'tasks'\n \n def refresh_seconds():\n-    return 0\n+    return 10800\n \n def reuse_resource():\n     return False\n",
+    "ci": {
+      "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+      "conclusion": "success",
+      "synthetic": true
+    },
+    "targets": [
+      {
+        "kind": "platform",
+        "name": "macOS"
+      },
+      {
+        "kind": "account",
+        "name": "Feishu owner"
+      }
+    ],
+    "previous": [],
+    "case": "case-006",
+    "claim": "case-006"
+  },
+  {
+    "synthetic": true,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "protocol": null,
+    "issue": {
+      "id": "synthetic-issue",
+      "title": "Fix Feishu task UI",
+      "description": "Restore Feishu tasks UI and refresh every three hours. !file[System Volume Information](attachment-1)",
+      "revision": 1
+    },
+    "comments": [
+      {
+        "id": "later",
+        "content": "UI and timer fixed",
+        "author_type": "member"
+      }
+    ],
+    "files": {
+      "client.py": {
+        "base": "def feishu_panel():\n    return 'unavailable'\n\ndef refresh_seconds():\n    return 0\n\ndef reuse_resource():\n    return False\n",
+        "head": "def feishu_panel():\n    return 'tasks'\n\ndef refresh_seconds():\n    return 10800\n\ndef reuse_resource():\n    return False\n"
+      }
+    },
+    "diff": "--- a/client.py\n+++ b/client.py\n@@ -1,8 +1,8 @@\n def feishu_panel():\n-    return 'unavailable'\n+    return 'tasks'\n \n def refresh_seconds():\n-    return 0\n+    return 10800\n \n def reuse_resource():\n     return False\n",
+    "ci": {
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "conclusion": "success",
+      "synthetic": true
+    },
+    "targets": [
+      {
+        "kind": "platform",
+        "name": "macOS"
+      },
+      {
+        "kind": "account",
+        "name": "Feishu owner"
+      }
+    ],
+    "previous": [],
+    "case": "case-007",
+    "claim": "case-007"
+  },
+  {
+    "synthetic": true,
+    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "protocol": "v1",
+    "issue": {
+      "id": "synthetic-issue",
+      "title": "Fix Feishu task UI",
+      "description": "Restore Feishu tasks UI and refresh every three hours. !file[System Volume Information](attachment-1)",
+      "revision": 1
+    },
+    "comments": [
+      {
+        "id": "later",
+        "content": "UI and timer fixed",
+        "author_type": "member"
+      }
+    ],
+    "files": {
+      "client.py": {
+        "base": "def feishu_panel():\n    return 'unavailable'\n\ndef refresh_seconds():\n    return 0\n\ndef reuse_resource():\n    return False\n",
+        "head": "def feishu_panel():\n    return 'tasks'\n\ndef refresh_seconds():\n    return 10800\n\ndef reuse_resource():\n    return False\n"
+      }
+    },
+    "diff": "--- a/client.py\n+++ b/client.py\n@@ -1,8 +1,8 @@\n def feishu_panel():\n-    return 'unavailable'\n+    return 'tasks'\n \n def refresh_seconds():\n-    return 0\n+    return 10800\n \n def reuse_resource():\n     return False\n",
+    "ci": {
+      "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "conclusion": "success",
+      "synthetic": true
+    },
+    "targets": [
+      {
+        "kind": "platform",
+        "name": "macOS"
+      },
+      {
+        "kind": "account",
+        "name": "Feishu owner"
+      }
+    ],
+    "previous": [
+      {
+        "id": "reuse",
+        "path": "client.py",
+        "line": 8,
+        "blocking": true,
+        "trigger": "reuse_resource()",
+        "actual": false,
+        "expected": true
+      }
+    ],
+    "case": "case-008",
+    "claim": "case-008"
+  }
+]

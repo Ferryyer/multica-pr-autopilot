@@ -1,0 +1,38 @@
+{
+  "cases": [
+    {
+      "case": "case-001",
+      "input_sha256": "993a8e1718776c7f5e3060208b1aa90cfc231f7053b9a4beba99fded5a62674e"
+    },
+    {
+      "case": "case-002",
+      "input_sha256": "bb03453423bd8e9f124b7058244faeeb0e848ac3fb4e3b37db09449df81010f4"
+    },
+    {
+      "case": "case-003",
+      "input_sha256": "651a251f65391c44001ad1f5ebd2469192d240ed4d9a0f1ad70a3cf33e2a59be"
+    },
+    {
+      "case": "case-004",
+      "input_sha256": "2f521cb31632944f6ced3e31e53fccb43e31c20f9f1643590bbe3af2263cc045"
+    },
+    {
+      "case": "case-005",
+      "input_sha256": "59d1f1c97ee0f53d657162f328f690ddec6a0b343e6037aa6acc9545b65e6a01"
+    },
+    {
+      "case": "case-006",
+      "input_sha256": "507f459dfc593ac2200021cd1ea2fd517f3a1ab1727959117bc18f933154bca5"
+    },
+    {
+      "case": "case-007",
+      "input_sha256": "8b86fc84938db0160dd2b8eed7fd0fcc4a0b5b9c00364891badfb7ecad5c5f98"
+    },
+    {
+      "case": "case-008",
+      "input_sha256": "48571eb1b6b408546315296317fd72373f77b41175ebcba16287f61f97de5899"
+    }
+  ],
+  "status": "prepared-not-evaluated",
+  "evaluations": []
+}

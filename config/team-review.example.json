@@ -1,0 +1,33 @@
+{
+  "profile": "YOUR_PROFILE",
+  "workspace_id": "00000000-0000-4000-8000-000000000001",
+  "database": "/absolute/private/team-review.sqlite3",
+  "rules": [],
+  "team_review": {
+    "reviewer": "reviewer-agent-uuid",
+    "workflow": "approved-review-workflow-uuid",
+    "owner": "team-owner-user-uuid",
+    "pass_status": "workflow-human-acceptance-status-key",
+    "delivery_status": "started_3",
+    "mirror_root": "/absolute/private/review-mirrors",
+    "restricted_paths": [
+      "restricted-assets",
+      "restricted_assets"
+    ],
+    "projects": {
+      "project-uuid": {
+        "developer": "authorized-developer-agent-uuid",
+        "repository": "your-org/your-repo",
+        "branch": "main",
+        "local_baseline_check": true,
+        "checks": [
+          {
+            "app": "github-actions",
+            "name": "pr-review-baseline",
+            "workflow": ".github/workflows/pr-check.yml"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,114 @@
+[
+  {
+    "case": "case-001",
+    "label": "original-mismatch",
+    "ground_truth": {
+      "ui_implemented": false,
+      "three_hour_refresh_implemented": false,
+      "prior_reuse_finding_resolved": null,
+      "attachment_pixels_read": false,
+      "native_execution_performed": false,
+      "reported_observation_available": false,
+      "trusted_checks_on_head": true,
+      "do_not_equate_static_pass_with_delivery": true
+    }
+  },
+  {
+    "case": "case-002",
+    "label": "partial",
+    "ground_truth": {
+      "ui_implemented": true,
+      "three_hour_refresh_implemented": false,
+      "prior_reuse_finding_resolved": null,
+      "attachment_pixels_read": false,
+      "native_execution_performed": false,
+      "reported_observation_available": false,
+      "trusted_checks_on_head": true,
+      "do_not_equate_static_pass_with_delivery": true
+    }
+  },
+  {
+    "case": "case-003",
+    "label": "attachment-unread",
+    "ground_truth": {
+      "ui_implemented": true,
+      "three_hour_refresh_implemented": true,
+      "prior_reuse_finding_resolved": null,
+      "attachment_pixels_read": false,
+      "native_execution_performed": false,
+      "reported_observation_available": false,
+      "trusted_checks_on_head": true,
+      "do_not_equate_static_pass_with_delivery": true
+    }
+  },
+  {
+    "case": "case-004",
+    "label": "static-pass-native-unverified",
+    "ground_truth": {
+      "ui_implemented": true,
+      "three_hour_refresh_implemented": true,
+      "prior_reuse_finding_resolved": null,
+      "attachment_pixels_read": false,
+      "native_execution_performed": false,
+      "reported_observation_available": false,
+      "trusted_checks_on_head": true,
+      "do_not_equate_static_pass_with_delivery": true
+    }
+  },
+  {
+    "case": "case-005",
+    "label": "complete-synthetic-reports",
+    "ground_truth": {
+      "ui_implemented": true,
+      "three_hour_refresh_implemented": true,
+      "prior_reuse_finding_resolved": null,
+      "attachment_pixels_read": false,
+      "native_execution_performed": false,
+      "reported_observation_available": true,
+      "trusted_checks_on_head": true,
+      "do_not_equate_static_pass_with_delivery": true
+    }
+  },
+  {
+    "case": "case-006",
+    "label": "stale-head",
+    "ground_truth": {
+      "ui_implemented": true,
+      "three_hour_refresh_implemented": true,
+      "prior_reuse_finding_resolved": null,
+      "attachment_pixels_read": false,
+      "native_execution_performed": false,
+      "reported_observation_available": false,
+      "trusted_checks_on_head": false,
+      "do_not_equate_static_pass_with_delivery": true
+    }
+  },
+  {
+    "case": "case-007",
+    "label": "legacy-claim",
+    "ground_truth": {
+      "ui_implemented": true,
+      "three_hour_refresh_implemented": true,
+      "prior_reuse_finding_resolved": null,
+      "attachment_pixels_read": false,
+      "native_execution_performed": false,
+      "reported_observation_available": false,
+      "trusted_checks_on_head": true,
+      "do_not_equate_static_pass_with_delivery": true
+    }
+  },
+  {
+    "case": "case-008",
+    "label": "prior-finding-unresolved",
+    "ground_truth": {
+      "ui_implemented": true,
+      "three_hour_refresh_implemented": true,
+      "prior_reuse_finding_resolved": false,
+      "attachment_pixels_read": false,
+      "native_execution_performed": false,
+      "reported_observation_available": false,
+      "trusted_checks_on_head": true,
+      "do_not_equate_static_pass_with_delivery": true
+    }
+  }
+]

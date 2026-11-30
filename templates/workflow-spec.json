@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "workflow_description": "团队开发交接：在进行中（unstarted_2）完成脱敏与测试，按 A 推送远端分支或按 B 交付可验证的增量 Git bundle，并在工单记录分支、提交和测试结果，再进入推送中（started_3）。由派审控制器进入审查（in_review），严禁手动移入审查。",
+  "required_steps": ["unstarted_2", "started_3", "in_review", "started_2"],
+  "development": {
+    "required": "unstarted_2",
+    "optional": ["in_progress"],
+    "next_status_key": "started_3",
+    "instructions": "在进入推送中前，成员或私有开发 Agent 必须完成脱敏、凭据/私有状态检查和项目要求的测试，并在工单记录测试结果及目标分支。跨机器、跨 HOME 的公共交付 Bot 不能读取你的私有工作树，必须先满足以下之一：A）将任务分支推送到项目绑定的远端仓库，在工单评论注明 head_ref 与完整 40 位 head SHA；B）基于最新目标分支生成增量 git bundle，上传为工单附件，或放入团队可读共享路径，并在评论注明附件/路径、目标分支与 base SHA、head_ref、完整 40 位 head SHA 和 bundle 的 SHA-256，验证 bundle 可读且可应用。仅本机提交、未推分支或只有私有路径不满足准入条件。满足 A/B 后执行 multica issue status <工单号> started_3。严禁直接跳入 in_review，也不要混用内置 in_progress 与本流程自定义 unstarted_2。"
+  },
+  "delivery": {
+    "status_key": "started_3",
+    "remove": ["next_status_key"],
+    "instructions": "核对工单的 A/B 交接材料、项目唯一仓库和目标分支，接续已有分支/PR；附件只通过认证的 Multica CLI 下载，bundle 先校验 SHA-256、基线和 head，再在隔离目录验收。完成脱敏、测试及 PR 核对后，输出唯一 pr-delivery 正文回执（issue、repository、pr、base_ref、head_ref、head、ready），保持在 started_3。由派审控制器准备私有镜像、冻结上下文并封装哈希后移入 in_review。不得自行执行 multica issue status <工单号> in_review，不得合并或发布；材料不可读或缺失时说明缺口，不伪造交付回执。"
+  },
+  "review": {"status_key": "in_review", "next_status_key": "started_2"}
+}

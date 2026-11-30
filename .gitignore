@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+state/
+evidence/
+vendor/
+dist/
+*.sqlite3*
+config/relay.json
+config/decisions.json
+config/feishu-tasks.json
+config/team-review.json
+config/upstream.json

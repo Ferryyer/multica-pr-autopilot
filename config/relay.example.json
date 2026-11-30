@@ -1,0 +1,66 @@
+{
+  "profile": "YOUR_PROFILE",
+  "workspace_id": "YOUR_PERSONAL_WORKSPACE",
+  "agents": {
+    "developer": "AGENT_ID",
+    "reviewer": "AGENT_ID",
+    "verifier": "AGENT_ID"
+  },
+  "database": "/YOUR_HOME/data/multica-personal/relay.sqlite3",
+  "rules": [
+    {
+      "name": "example",
+      "source": "owner",
+      "types": [
+        "task.new",
+        "task.followup"
+      ],
+      "group": "personal",
+      "project_id": "PROJECT_ID",
+      "directory": "/YOUR_HOME/code/multica-personal-automation",
+      "repository": "OWNER/REPOSITORY",
+      "allowed_paths": [
+        "demo/brief.py",
+        "demo/test_brief.py"
+      ],
+      "required_jobs": [
+        "quick",
+        "full"
+      ],
+      "release_dir": "/YOUR_HOME/results/acceptance",
+      "retry_seconds": 300,
+      "task": "在此隔离验收仓库实现 demo/brief.py summarize(events)。输入是包含 id 和 severity 的字典数组；严重性别名 critical/error -> critical，warning/warn -> warning，info -> info。id 必须为非空字符串；未知严重性、缺字段、错误类型、同一 id 但规范化后的 severity 不同均抛 ValueError；相同 id 且规范化 severity 相同去重。输出严格为 {total:去重数量, counts:{critical:数量,warning:数量,info:数量}, ids:按字符串排序的全部id}。不得修改输入。补充 demo/test_brief.py 覆盖边界和冲突，运行测试。只改这两个允许文件；保持其他文件不动。用户本轮已经授权完整验收，允许 git commit 和 push 当前 acceptance/ 分支，不自行创建或合并PR。使用已有 GitHub 登录。git 提交身份为 Automation Bot <bot@example.com>。最后返回完整 head SHA 的 done 回执；不要自行交接状态。",
+      "business_input": [
+        {
+          "id": "1",
+          "severity": "critical"
+        },
+        {
+          "id": "2",
+          "severity": "warn"
+        },
+        {
+          "id": "1",
+          "severity": "critical"
+        },
+        {
+          "id": "3",
+          "severity": "info"
+        }
+      ],
+      "expected_report": {
+        "total": 3,
+        "counts": {
+          "critical": 1,
+          "warning": 1,
+          "info": 1
+        },
+        "ids": [
+          "1",
+          "2",
+          "3"
+        ]
+      }
+    }
+  ]
+}

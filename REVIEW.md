@@ -1,0 +1,9 @@
+# Repository Review Contracts
+
+Read this file from the pull request's pinned policy/base SHA.
+
+- **Zero Secrets & Private State in Git**: Reject any token, API key, cookie, SSH key, Feishu `open_id`/webhook secret, live SQLite database, runtime log dump, or restricted asset anywhere in the commit range (`base..head`). Templates and tests must use synthetic IDs and placeholder paths.
+- **Public Bot Sandbox & Wrapper Integrity**: Changes to public-bot runtime wrappers (`wrappers/`) or service definitions must preserve workspace/agent reservation guards, mask `$HOME` private directories (e.g., via `bwrap --tmpfs`), scrub ambient `MULTICA_TOKEN` for read-only reviewers, preserve required tool `PATH` entries, and disallow candidate code execution during PR review.
+- **Idempotency, Revision CAS & Lock Safety**: Controller state transitions (`relay.py`, `team_review.py`, `merge_review.py`, `approved_merge.py`, `decisions.py`, `feishu_tasks.py`) must persist durable intent before crossing network side-effect boundaries, honor `expected_revision` on Multica writes, never auto-replay unknown outbound writes, and preserve backward compatibility across configured project policies (risk-based auto-merge and evidence-gated manual acceptance).
+- **Single-Consumer & Dependency Safety**: Never start a duplicate Feishu WebSocket consumer for the same app credentials, never restart shared auth/runtime directories while active tasks are running without an idle check, and bound external API polling/retries so idle tickets do not hammer GitHub or Multica APIs.
+- **Static Verification vs. Live Host Rollout**: Distinguish unit/CI test execution (`tests/test_*.py`) from live host service cutovers. Treat skipped checks (such as `lark_oapi` tests skipped when the SDK is absent) and unperformed live host cutovers as explicit verification gaps rather than verified delivery.

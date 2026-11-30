@@ -1,0 +1,37 @@
+{
+  "baseline_main_bytes": 5333,
+  "baseline_always_loaded_bytes": 8536,
+  "baseline_all_skills_bytes": 10629,
+  "candidate_main_and_schema_bytes": 7576,
+  "candidate_all_modules_bytes": 10272,
+  "always_loaded_delta_bytes": -960,
+  "candidate_files": [
+    {
+      "path": "instructions/review-evidence/reviewer.md",
+      "bytes": 3174,
+      "sha256": "d60f8c4edfdbc3347ad64ae6456b95ad5113da79c8362c291f586e5c8856ef72"
+    },
+    {
+      "path": "docs/review-evidence/protocol.md",
+      "bytes": 4402,
+      "sha256": "81ac366a5ce73a542b76e739b8f749f5877f741ffaf4d7f7362ac9b796323e16"
+    },
+    {
+      "path": "instructions/review-evidence/skills/connected-code.md",
+      "bytes": 896,
+      "sha256": "99e0444eaab01274afd6ea9367d3200c3b71d0e7cc00b276e6b79a00e99cbdab"
+    },
+    {
+      "path": "instructions/review-evidence/skills/failure-paths.md",
+      "bytes": 939,
+      "sha256": "86e26b8baf45c9ed73336714dbf38593a69786faf167bba90484ba915dc9668e"
+    },
+    {
+      "path": "instructions/review-evidence/skills/test-analysis.md",
+      "bytes": 861,
+      "sha256": "b6cf8bf36ea4db45253f2dc230cc19603b3dc5f5bb809f8cdd7d12d4486a1e85"
+    }
+  ],
+  "accounting": "UTF-8 file bodies; schema included; exclude common handoff/context and provider wrapping",
+  "quality_comparison": "NOT RUN: independent identical-input evaluations and latency/miss/false-positive measurements pending"
+}

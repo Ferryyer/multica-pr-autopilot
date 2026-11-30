@@ -1,0 +1,39 @@
+{
+  "permissions": {
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Bash(git diff *)",
+      "Bash(git show *)",
+      "Bash(git log *)",
+      "Bash(git merge-base *)",
+      "Bash(git rev-parse *)",
+      "Bash(git cat-file *)",
+      "Bash(git ls-tree *)",
+      "Bash(git --git-dir=* diff *)",
+      "Bash(git --git-dir=* show *)",
+      "Bash(git --git-dir=* log *)",
+      "Bash(git --git-dir=* merge-base *)",
+      "Bash(git --git-dir=* rev-parse *)",
+      "Bash(git --git-dir=* cat-file *)",
+      "Bash(git --git-dir=* ls-tree *)",
+      "Bash(git -C * diff *)",
+      "Bash(git -C * show *)",
+      "Bash(git -C * log *)",
+      "Bash(git -C * merge-base *)",
+      "Bash(git -C * rev-parse *)",
+      "Bash(git -C * cat-file *)",
+      "Bash(git -C * ls-tree *)",
+      "Bash(/tmp/autopilot-review-proof *)"
+    ],
+    "deny": [
+      "Read(//**/.claude/**)",
+      "Read(//**/.credentials.json)",
+      "Read(//proc/**)",
+      "Bash(git *--output=*)",
+      "Bash(git *--ext-diff*)",
+      "Bash(git *--textconv*)"
+    ]
+  }
+}

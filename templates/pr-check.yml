@@ -1,0 +1,90 @@
+name: PR Review Baseline
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: pr-review-baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      frontend: ${{ steps.guard.outputs.frontend }}
+      backend_local: ${{ steps.guard.outputs.backend_local }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact PR diff and block restricted assets
+        id: guard
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD"
+          git cat-file -e "$BASE^{commit}"
+          git diff --check "$BASE...$HEAD"
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          # Disabling rename detection also checks copies/moves into restricted paths.
+          changed = git("diff", "--no-renames", "--diff-filter=ACMT", "--name-only", "-z",
+                        os.environ["BASE"] + "..." + os.environ["HEAD"]).split(b"\0")
+          limit = 10 * 1024 * 1024
+          restricted = {
+              part.strip().casefold()
+              for part in os.environ.get("RESTRICTED_PATHS", "restricted-assets,restricted_assets").split(",")
+              if part.strip()
+          }
+          private_key = re.compile(
+              rb"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"
+              rb"|---- BEGIN SSH2 " rb"ENCRYPTED PRIVATE KEY ----")
+          failures = []
+          paths = [os.fsdecode(path) for path in changed if path]
+          for path in paths:
+              label = json.dumps(path, ensure_ascii=True)
+              if restricted.intersection(part.casefold() for part in path.split("/")):
+                  failures.append("restricted path: " + label)
+                  continue
+              entry = git("ls-tree", "-z", os.environ["HEAD"], "--", ":(literal)" + path)
+              metadata = entry.split(b"\t", 1)[0].split()
+              # Do not follow symlinks or inspect submodule working trees.
+              if len(metadata) != 3 or metadata[1] != b"blob":
+                  failures.append("unsupported changed object: " + label)
+                  continue
+              oid = metadata[2].decode("ascii")
+              if int(git("cat-file", "-s", oid)) > limit:
+                  failures.append("file exceeds 10 MiB: " + label)
+                  continue
+              data = git("cat-file", "blob", oid)
+              if private_key.search(data):
+                  failures.append("private key header: " + label)
+              if data.startswith(b"version https://git-lfs.github.com/spec/v1\n"):
+                  size = re.search(rb"(?m)^size (\d+)$", data)
+                  if size and int(size[1]) > limit:
+                      failures.append("LFS object exceeds 10 MiB: " + label)
+          if failures:
+              print("PR baseline rejected:\n" + "\n".join(failures), file=sys.stderr)
+              sys.exit(1)
+          # Include deletions and both sides of moves when selecting product checks.
+          all_paths = git("diff", "--no-renames", "--name-only", "-z",
+                          os.environ["BASE"] + "..." + os.environ["HEAD"]).split(b"\0")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+              for name, prefix in (("frontend", "frontend/"), ("backend_local", "backend/local/")):
+                  touched = any(path.startswith(prefix.encode()) for path in all_paths)
+                  stream.write(name + "=" + str(touched).lower() + "\n")
+          PY

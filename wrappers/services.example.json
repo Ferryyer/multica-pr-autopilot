@@ -1,0 +1,36 @@
+{
+  "multica-pr-delivery-bot": {
+    "enabled": false,
+    "argv": [
+      "/usr/local/bin/sandbox-network-run", "/ABSOLUTE/TRUSTED/multica",
+      "--profile", "pr-delivery-bot", "daemon", "start", "--foreground",
+      "--daemon-id", "COPY_EXISTING_DELIVERY_DAEMON_ID",
+      "--workspaces-root", "/OWNER_HOME/.local/share/pr-delivery-bot/workspaces",
+      "--no-auto-update", "--no-auto-reload"
+    ],
+    "cwd": "/OWNER_HOME",
+    "env": {
+      "MULTICA_CODEX_PATH": "/OWNER_HOME/.local/share/pr-delivery-bot/bin/codex",
+      "GOMAXPROCS": "1", "RAYON_NUM_THREADS": "2", "TOKIO_WORKER_THREADS": "2"
+    },
+    "restart": "on-failure"
+  },
+  "multica-pr-reviewer-bot": {
+    "enabled": false,
+    "argv": [
+      "/usr/local/bin/sandbox-network-run", "/ABSOLUTE/TRUSTED/multica",
+      "--profile", "pr-reviewer-bot", "daemon", "start", "--foreground",
+      "--daemon-id", "COPY_EXISTING_REVIEWER_DAEMON_ID",
+      "--workspaces-root", "/OWNER_HOME/.local/share/pr-reviewer-bot/workspaces",
+      "--no-auto-update", "--no-auto-reload"
+    ],
+    "cwd": "/OWNER_HOME",
+    "env": {
+      "MULTICA_CODEX_PATH": "/OWNER_HOME/.local/share/pr-reviewer-bot/bin/codex",
+      "MULTICA_ANTIGRAVITY_PATH": "/OWNER_HOME/.local/share/pr-reviewer-bot/bin/agy",
+      "MULTICA_CLAUDE_PATH": "/OWNER_HOME/.local/share/pr-reviewer-bot/bin/claude",
+      "GOMAXPROCS": "1", "RAYON_NUM_THREADS": "2", "TOKIO_WORKER_THREADS": "2"
+    },
+    "restart": "on-failure"
+  }
+}

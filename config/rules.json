@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "profile": "your-profile",
+  "workspace_id": "00000000-0000-4000-8000-000000000001",
+  "owner_id": "00000000-0000-4000-8000-000000000002",
+  "runtime_id": "00000000-0000-4000-8000-000000000003",
+  "project_title": "个人自动化",
+  "workflow_name": "开发与决策流程",
+  "timezone": "Asia/Shanghai",
+  "max_review_rounds": 3,
+  "notify": "decision_only",
+  "rules": [
+    {
+      "name": "产品反馈",
+      "source": "personal-feedback",
+      "types": [
+        "feedback.new",
+        "feedback.followup"
+      ],
+      "agent": "developer",
+      "autopilot": "个人 · 产品反馈",
+      "trigger": "webhook"
+    },
+    {
+      "name": "服务异常",
+      "source": "personal-monitor",
+      "types": [
+        "service.alert"
+      ],
+      "agent": "ops",
+      "autopilot": "个人 · 服务异常",
+      "trigger": "webhook"
+    },
+    {
+      "name": "日常巡检",
+      "source": "schedule",
+      "types": [
+        "daily.check"
+      ],
+      "agent": "ops",
+      "autopilot": "个人 · 每日巡检",
+      "trigger": "schedule",
+      "cron": "0 9 * * *"
+    },
+    {
+      "name": "每周复盘",
+      "source": "schedule",
+      "types": [
+        "weekly.review"
+      ],
+      "agent": "researcher",
+      "autopilot": "个人 · 每周复盘",
+      "trigger": "schedule",
+      "cron": "0 18 * * 5"
+    }
+  ],
+  "event_contract": {
+    "required": [
+      "source",
+      "type",
+      "object",
+      "summary",
+      "idempotency_key"
+    ],
+    "optional": [
+      "url",
+      "repository",
+      "revision",
+      "acceptance"
+    ],
+    "delivery_headers": [
+      "Idempotency-Key",
+      "X-GitHub-Delivery"
+    ],
+    "same_object": "补充消息优先写入原工单，不重复投放；提交回执未知先对账，不盲目重试"
+  },
+  "workspace_slug": "personal-workspace"
+}
