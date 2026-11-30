@@ -1,0 +1,4 @@
+interface:
+  display_name: "Multica PR Autopilot"
+  short_description: "Operate bwrap PR review, merge-tree & Feishu autopilot"
+  default_prompt: "Use $multica-pr-autopilot to audit, configure, or troubleshoot the Multica PR delivery and read-only sandbox review pipeline."

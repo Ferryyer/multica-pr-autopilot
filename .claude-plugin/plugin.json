@@ -1,0 +1,9 @@
+{
+  "name": "multica-pr-autopilot",
+  "description": "Deterministic PR delivery, bwrap read-only AI code review sandbox, batch merge-review, and Feishu CAS decision bridge for Multica.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Ferryyer"
+  },
+  "skills": ["./skills/multica-pr-autopilot"]
+}

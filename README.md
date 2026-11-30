@@ -1,8 +1,18 @@
 # multica-pr-autopilot
 
+[![skills.sh](https://skills.sh/b/Ferryyer/multica-pr-autopilot?style=flat-square)](https://skills.sh/Ferryyer/multica-pr-autopilot)
+
 A deterministic, evidence-gated PR delivery, read-only AI code review, batch merge-review, and Feishu decision-bridge engine built for [Multica](https://github.com/multica-ai/multica).
 
+> **中文简介**：面向 [Multica](https://github.com/multica-ai/multica) 的确定性 PR 交付、只读沙箱 AI 代码审查、批量合流预演与飞书交互卡片审批引擎——通过 SHA-256 上下文与规则锚定、`bubblewrap`（`bwrap`）只读 MCP 审查沙箱、SQLite 事务意图落盘、最多 2 轮返工自动回交（`review-handback`）以及 `git merge-tree` 无损冲突预演，实现可验证的多智能体研发闭环。
+
 Instead of trusting prompts or letting review bots mutate repositories and credentials, `multica-pr-autopilot` enforces **cryptographic SHA-256 context pinning**, **bubblewrap (`bwrap`) read-only reviewer sandboxes**, **SQLite transactional intent before outbound writes**, **bounded 2-round rework with automatic handback**, and **human-in-the-loop drag-to-merge / Feishu card approval**.
+
+## Install Companion Agent Skill (Claude Code / Codex / Cursor / Antigravity)
+
+```bash
+npx skills add Ferryyer/multica-pr-autopilot
+```
 
 ---
 
