@@ -3,10 +3,53 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from merge_review import compute_coupling
 from pr_conflicts import preview, review_context
 
 
 class EarlierPRTests(unittest.TestCase):
+    def test_rename_and_edit_share_the_original_path_in_both_orders(self):
+        with TemporaryDirectory() as directory:
+            def git(*args, check=True):
+                return subprocess.run(
+                    ["git", "-C", directory, "-c", "user.name=Tests", "-c", "user.email=tests@example.invalid",
+                     "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "diff.renames=true",
+                     *args], capture_output=True, check=check,
+                )
+
+            git("init", "--quiet", "-b", "main")
+            original, moved = "old name.txt", "new name.txt"
+            path = Path(directory) / original
+            path.write_text("first\nsecond\nthird\n")
+            git("add", original)
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD").stdout.decode().strip()
+            git("checkout", "-qb", "rename", base)
+            git("mv", original, moved)
+            git("commit", "-qm", "move")
+            rename = git("rev-parse", "HEAD").stdout.decode().strip()
+            git("checkout", "-qb", "edit", base)
+            path.write_text("first\nupdated\nthird\n")
+            git("commit", "-qam", "edit")
+            edit = git("rev-parse", "HEAD").stdout.decode().strip()
+            refs = git("show-ref", "--heads").stdout
+            for first, second in ((rename, edit), (edit, rename)):
+                with self.subTest(first=first):
+                    git("update-ref", "refs/preview/pr/1", first)
+                    items = [{"pr": 1, "head": first}, {"pr": 2, "head": second}]
+                    single = preview(git, base, second, items[:1])["older_prs"][0]
+                    batch = compute_coupling(Path(directory) / ".git", base, items)
+                    pair = batch["pairwise"][0]
+                    self.assertEqual(single["overlap_paths"], [original])
+                    self.assertEqual(single["overlap_count"], 1)
+                    self.assertEqual(single["overlap_paths"], pair["overlap_paths"])
+                    self.assertEqual(single["status"], "clean")
+                    self.assertEqual(pair["status"], "overlap_clean")
+                    renamed = batch["per_pr"][1 if first == rename else 2]
+                    self.assertEqual(renamed["changed_paths"], sorted([original, moved]))
+            self.assertEqual(git("show-ref", "--heads").stdout, refs)
+            self.assertEqual(git("status", "--porcelain").stdout, b"")
+
     def test_each_pr_can_land_alone_but_one_order_conflicts(self):
         with TemporaryDirectory() as directory:
             def git(*args, check=True):

@@ -13,7 +13,7 @@ from urllib.parse import quote
 import uuid
 
 from approved_merge import MANUAL_REVIEW_LABELS, merge_pr, sensitive_path
-from pr_conflicts import merge_tree
+from pr_conflicts import changed_paths, merge_tree
 from relay import encoded
 import review_evidence
 from team_review import ACTIVE, READY, SHA, GitHubRead, _text, output, read_block, review_checks
@@ -134,17 +134,15 @@ def compute_coupling(mirror, base, items):
         paths_by_pr = {}
         for item in items:
             pr, head = item["pr"], item["head"]
-            raw_paths = [os.fsdecode(p) for p in git("diff", "--no-renames", "--name-only", "-z",
-                         f"{base}...{head}").stdout.split(b"\0") if p]
-            paths_by_pr[pr] = set(raw_paths)
+            paths_by_pr[pr] = changed_paths(git, base, head)
             tree, conflicts = merge_tree(git, base, head)
             if not conflicts:
                 trees_on_base[pr] = tree
             per_pr[pr] = {
                 "pr": pr,
                 "head": head,
-                "changed_path_count": len(raw_paths),
-                "changed_paths": sorted(raw_paths)[:100],
+                "changed_path_count": len(paths_by_pr[pr]),
+                "changed_paths": sorted(paths_by_pr[pr])[:100],
                 "direct_conflict_count": len(conflicts),
                 "direct_conflicts": conflicts[:30],
             }

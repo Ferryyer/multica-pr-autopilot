@@ -32,10 +32,16 @@ def merge_tree(git, base, head):
     return tree, paths
 
 
+def changed_paths(git, base, head):
+    """Include both sides of a move when checking which paths two PRs touch."""
+    result = git("diff", "--no-renames", "--name-only", "-z", f"{base}...{head}")
+    return {os.fsdecode(path) for path in result.stdout.split(b"\0") if path}
+
+
 def preview(git, base, head, older):
     """Compare each older PR independently on the same fixed target."""
     _, direct = merge_tree(git, base, head)
-    paths = set(git("diff", "--name-only", "-z", f"{base}...{head}").stdout.split(b"\0")) - {b""}
+    paths = changed_paths(git, base, head)
     results = []
     for prior in older:
         ref = f'refs/preview/pr/{prior["pr"]}'
@@ -45,8 +51,7 @@ def preview(git, base, head, older):
         if actual != prior_head:
             results.append(dict(row, status="head_changed"))
             continue
-        old_paths = set(git("diff", "--name-only", "-z", f"{base}...{prior_head}").stdout.split(b"\0")) - {b""}
-        overlap = sorted(os.fsdecode(path) for path in paths & old_paths)
+        overlap = sorted(paths & changed_paths(git, base, prior_head))
         tree, old_conflicts = merge_tree(git, base, prior_head)
         row.update(overlap_paths=overlap[:20], overlap_count=len(overlap))
         if old_conflicts:
