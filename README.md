@@ -8,6 +8,18 @@ A deterministic, evidence-gated PR delivery, read-only AI code review, batch mer
 
 Instead of trusting prompts or letting review bots mutate repositories and credentials, `multica-pr-autopilot` enforces **cryptographic SHA-256 context pinning**, **bubblewrap (`bwrap`) read-only reviewer sandboxes**, **SQLite transactional intent before outbound writes**, **bounded 2-round rework with automatic handback**, and **human-in-the-loop drag-to-merge / Feishu card approval**.
 
+## Try the conflict preview offline · 离线验证合并预览
+
+From a checkout with Python 3.11+ and Git 2.38+, run the synthetic Git scenarios. They use temporary repositories and require no account or running controller.
+
+```bash
+python3 -m unittest discover -s tests -p 'test_pr_conflicts.py' -v
+```
+
+When one PR renames `old name.txt` and another edits it, both previews report `"overlap_paths": ["old name.txt"]`. Git can merge this example cleanly. Two competing edits to the same line produce a conflict in the other scenario.
+
+在仓库根目录执行上面的命令即可复现。单个和批量预览都统计重命名前后的路径。示例中一方改名、另一方编辑，双方涉及同一文件，Git 仍能自动合并。另一组示例演示同一行的改动发生冲突。测试只在临时仓库中运行，无需账户或服务。
+
 ## Install Companion Agent Skill (Claude Code / Codex / Cursor / Antigravity)
 
 ```bash
