@@ -91,6 +91,61 @@ class IngressTest(unittest.TestCase):
         self.worker.accept(self.change('补充 TASK-999 arbitrary'))
         self.worker.step();self.assertEqual(self.relay.status()['events'],0)
 
+    def test_finishing_between_lookup_and_ingest_cannot_open_a_second_job(self):
+        jid = self.create_task()
+        lookup = self.worker.task
+
+        def finish(identifier):
+            previous = lookup(identifier)
+            Relay(self.relay.config, self.relay.native).change(jid, 'fixture', state='done')
+            return previous
+
+        self.worker.task = finish
+        self.worker.accept(self.change('补充 TASK-100 later input'))
+        self.worker.step()
+        snapshot = self.relay.status()
+        self.assertEqual([job['id'] for job in snapshot['jobs']], [jid])
+        self.assertEqual(snapshot['events'], 1)
+        self.assertEqual(self.worker.stats()['messages']['rejected'], 1)
+
+    def test_original_binding_rejects_a_replacement_even_on_the_same_lane(self):
+        jid = self.create_task()
+        previous = self.relay.get(jid)
+        self.relay.change(jid, 'fixture', state='cancelled')
+        replacement = self.relay.ingest({
+            'source': self.config['source'], 'type': 'task.new', 'object': previous['lane'],
+            'summary': 'different job', 'idempotency_key': 'replacement',
+        })['job']
+        self.worker.task = lambda identifier: previous
+        self.worker.accept(self.change('补充 TASK-100 only the original job'))
+        self.worker.step()
+        self.assertEqual(self.relay.status()['events'], 2)
+        self.assertEqual(self.relay.get(replacement)['version'], 1)
+        self.assertEqual(self.worker.stats()['messages']['rejected'], 1)
+
+    def test_supplement_retry_after_local_commit_is_idempotent(self):
+        jid = self.create_task()
+        self.worker.accept(self.change('补充 TASK-100 retry scenario'))
+        with self.worker.db() as db:
+            row = db.execute("SELECT * FROM messages WHERE state='pending'").fetchone()
+        outgoing = self.worker.outgoing
+
+        def interrupted(*args):
+            raise RuntimeError('simulated interruption')
+
+        self.worker.outgoing = interrupted
+        with self.assertRaises(RuntimeError):
+            self.worker.process(row)
+        self.relay.change(jid, 'fixture', state='done')
+        self.worker.outgoing = outgoing
+        self.worker.step()
+        self.assertEqual(self.worker.stats()['messages'], {'processed': 2})
+        self.assertEqual(self.relay.status()['events'], 2)
+        self.assertEqual(self.relay.get(jid)['version'], 2)
+        with self.worker.db() as db:
+            replies = list(db.execute("SELECT job FROM outbox WHERE kind='supplement'"))
+        self.assertEqual([r['job'] for r in replies], [jid])
+
     def test_status_query_does_not_run_a_model(self):
         self.create_task();before=self.relay.status()['events']
         self.worker.accept(self.change('状态 TASK-100'));self.worker.step()

@@ -199,6 +199,14 @@ Once the send marker commits, a later event cannot recall the request. The contr
 
 发送标记落盘后收到的补充无法撤回原请求。控制器先回读 PR。结果不明时停在 `uncertain`。若已合并且仍有未处理要求，检查 `events_after_merge` 和合并提交。补充仍归原任务，不重复合并，也不会用旧核验结果认定新要求已完成。
 
+A numbered Feishu follow-up is bound to the original job inside the ingestion transaction. A closed or replaced job cannot receive a new event or spawn a replacement through this path. An exact retry of a previously recorded event still resolves to its original job.
+
+A terminal issue update records an intent with the expected issue revision. The controller checks the returned issue ID, status, description and revision. If the reply is lost or inconsistent, inspect `finish_intent` on the `uncertain` job and reconcile the remote issue before deciding what remains. Check `events_after_finish` for a supplement during the write and `events_during_cancellation` for one during cancellation. Neither path automatically restarts development.
+
+带工单号的飞书补充只会写入原任务。任务已结束或被替换时，新的补充会被拒绝，不会另建任务。已经入库的同一事件重试会匹配原记录。
+
+远端关单前先记录拟写入的结果和工单修订号。回复丢失或字段不符时，检查 `uncertain` 任务中的 `finish_intent`，核对远端工单后再判断剩余工作。关单期间收到补充会标出 `events_after_finish`，取消期间收到补充会标出 `events_during_cancellation`。两种情况都不会自动重新派发。
+
 ---
 
 ## License
