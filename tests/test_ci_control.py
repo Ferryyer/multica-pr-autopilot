@@ -2,6 +2,7 @@ import copy
 from pathlib import Path
 import unittest
 from unittest.mock import Mock
+from urllib.parse import parse_qs, urlsplit
 import subprocess
 import tempfile
 
@@ -33,10 +34,14 @@ class GateFixture(GitHubCI):
 
     def api(self,path,method='GET',body=None):
         self.calls.append((path,method,body))
-        if '/actions/runs?' in path:
-            return {'workflow_runs': self.runs, 'total_count': self.counts.get('runs', len(self.runs))}
-        if '/jobs?' in path:
-            return {'jobs': self.jobs, 'total_count': self.counts.get('jobs', len(self.jobs))}
+        if '/actions/runs?' in path or '/jobs?' in path:
+            query = parse_qs(urlsplit(path).query)
+            page = int(query.get('page', ['1'])[0])
+            key, source = ('jobs', 'jobs') if '/jobs?' in path else ('workflow_runs', 'runs')
+            items = getattr(self, source)
+            start = (page - 1) * 100
+            return {key: copy.deepcopy(items[start:start+100]),
+                    'total_count': self.counts.get(source, len(items))}
         return self.pr
 
 
@@ -114,6 +119,133 @@ class GateTest(unittest.TestCase):
             with self.subTest(endpoint=endpoint):
                 self.ci.counts = {endpoint: 101}
                 self.assert_both_block('ci_results_incomplete')
+
+    def multi_page(self, extra=100):
+        other = copy.deepcopy(self.ci.runs[0])
+        other['pull_requests'][0]['number'] = 2
+        self.ci.runs[:0] = [dict(other, id=n, run_number=n) for n in range(2, extra + 2)]
+        self.ci.jobs[:0] = [{'name': f'optional-{n}', 'id': n} for n in range(3, extra + 3)]
+
+    def test_matching_run_and_required_jobs_can_be_on_later_pages(self):
+        self.multi_page()
+        self.assertTrue(self.ci.quick_check(self.data))
+        self.ci.calls.clear()
+        result = self.ci.progress({}, self.data)
+        self.assertEqual(result['fact'], 'ci.merge_intent')
+        self.assertEqual(result['data']['ci_run'], 1)
+        self.assertEqual(result['data']['jobs'], {'quick': 'success', 'full': 'success'})
+        runs, jobs = [], []
+        for path, method, _ in self.ci.calls:
+            self.assertEqual(method, 'GET')
+            if '/actions/runs' not in path:
+                continue
+            params = parse_qs(urlsplit(path).query)
+            self.assertEqual(params['per_page'], ['100'])
+            if '/jobs?' in path:
+                self.assertEqual(params['filter'], ['latest'])
+                jobs.append(params['page'][0])
+            else:
+                self.assertEqual(params['head_sha'], [self.data['head']])
+                self.assertEqual(params['event'], ['pull_request'])
+                runs.append(params['page'][0])
+        self.assertEqual(runs, ['1', '2', '1'])
+        self.assertEqual(jobs, ['1', '2', '1'])
+
+    def test_single_page_queries_do_not_add_reads(self):
+        self.ci.progress({}, self.data)
+        self.assertEqual(len([p for p, _, _ in self.ci.calls if '/actions/runs' in p]), 2)
+
+    def test_later_page_can_invalidate_a_green_first_page(self):
+        self.multi_page(99)
+        self.ci.jobs.append(dict(self.ci.jobs[-2], id=300, conclusion='failure'))
+        self.assert_both_block('ci_job_ambiguous')
+        self.ci.jobs.pop()
+        self.ci.runs.append(dict(self.ci.runs[-1], run_number=500, id=500, status='in_progress'))
+        self.assertFalse(self.ci.quick_check(self.data))
+        self.assertIsNone(self.ci.progress({}, self.data))
+
+    def test_overlapping_pages_or_missing_identifiers_cannot_complete_evidence(self):
+        for field in ('runs', 'jobs'):
+            for invalid in (None, 0, True, '7', 5):
+                with self.subTest(field=field, invalid=invalid):
+                    self.ci = GateFixture()
+                    self.multi_page()
+                    getattr(self.ci, field)[-1]['id'] = invalid
+                    self.assert_both_block('ci_results_incomplete')
+
+    def test_oversize_and_invalid_counts_stop_after_the_first_request(self):
+        for value in (True, None, -1, 1.0, '1', 1001):
+            with self.subTest(value=value):
+                self.ci.calls.clear()
+                self.ci.counts = {'runs': value}
+                with self.assertRaisesRegex(ValueError, 'ci_results_incomplete'):
+                    self.ci.latest_run(self.data)
+                self.assertEqual(len(self.ci.calls), 1)
+
+    def test_full_final_page_stops_at_the_bound(self):
+        self.multi_page(998)
+        self.assertEqual(self.ci.progress({}, self.data)['fact'], 'ci.merge_intent')
+        for endpoint in ('/actions/runs?', '/jobs?'):
+            pages = [parse_qs(urlsplit(p).query)['page'][0] for p, _, _ in self.ci.calls if endpoint in p]
+            self.assertEqual(pages, [str(i) for i in range(1, 11)] + ['1'])
+
+    def test_page_drift_and_short_or_long_responses_stop_delivery(self):
+        for change in ('count', 'short', 'extra', 'nested', 'attempt', 'order'):
+            with self.subTest(change=change):
+                self.ci = GateFixture()
+                self.multi_page()
+                api = self.ci.api
+
+                def changing(path, method='GET', body=None, api=api, change=change):
+                    result = api(path, method, body)
+                    if '/actions/runs?' in path and '&page=2' in path:
+                        if change == 'count':
+                            result['total_count'] += 1
+                        elif change == 'short':
+                            result['workflow_runs'] = []
+                        elif change == 'extra':
+                            result['workflow_runs'].append({'id': 999})
+                        elif change == 'nested':
+                            result['workflow_runs'] = [result['workflow_runs']]
+                        elif change == 'attempt':
+                            self.ci.runs[0]['run_attempt'] += 1
+                        else:
+                            self.ci.runs[0], self.ci.runs[1] = self.ci.runs[1], self.ci.runs[0]
+                    return result
+
+                self.ci.api = changing
+                self.assert_both_block('ci_results_incomplete')
+
+    def test_job_page_readback_checks_the_attempt_and_ignores_unrelated_metadata(self):
+        self.multi_page(99)
+        api = self.ci.api
+
+        def metadata(path, method='GET', body=None):
+            result = api(path, method, body)
+            if '/jobs?' in path and '&page=2' in path:
+                self.ci.jobs[0]['extra'] = 'updated'
+            return result
+
+        self.ci.api = metadata
+        self.assertEqual(self.ci.progress({}, self.data)['fact'], 'ci.merge_intent')
+
+        def rerun(path, method='GET', body=None):
+            result = api(path, method, body)
+            if '/jobs?' in path and '&page=2' in path:
+                self.ci.jobs[99]['run_attempt'] += 1
+            return result
+
+        self.ci.api = rerun
+        self.assert_both_block('ci_results_incomplete')
+
+    def test_malformed_pages_never_become_a_missing_or_successful_run(self):
+        for body in (None, [], {}, {'total_count': 0}, {'total_count': 0, 'workflow_runs': None},
+                     {'total_count': 1, 'workflow_runs': [{'name': 'missing-id'}]}):
+            with self.subTest(body=body):
+                self.ci.api = Mock(return_value=body)
+                with self.assertRaisesRegex(ValueError, 'ci_results_incomplete'):
+                    self.ci.latest_run(self.data)
+                self.ci.api.assert_called_once()
 
     def test_missing_required_job_blocks_without_a_new_development_round(self):
         self.ci.jobs.pop()

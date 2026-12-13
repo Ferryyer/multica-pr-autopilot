@@ -123,12 +123,42 @@ class GitHubCI:
         return pr
 
     def action_rows(self, query, key):
-        # Keep each poll bounded. An unseen run or duplicate job can change the decision.
-        response = self.api('repos/'+self.repo+'/actions/runs'+query+'&per_page=100')
-        rows = response.get(key)
-        if not isinstance(rows, list) or response.get('total_count') != len(rows):
+        """Read complete, bounded Actions pages before selecting any evidence."""
+        size, limit = 100, 1000
+        endpoint = f'repos/{self.repo}/actions/runs{query}&per_page={size}'
+
+        def read_page(page):
+            response = self.api(f'{endpoint}&page={page}')
+            if not isinstance(response, dict) or key not in response or 'total_count' not in response:
+                raise ValueError('ci_results_incomplete')
+            count, rows = response.get('total_count'), response.get(key)
+            if (type(count) is not int or not 0 <= count <= limit
+                    or not isinstance(rows, list)
+                    or len(rows) != min(size, count - (page - 1) * size)):
+                raise ValueError('ci_results_incomplete')
+            if any(not isinstance(row, dict) or type(row.get('id')) is not int or row['id'] <= 0
+                   for row in rows):
+                raise ValueError('ci_results_incomplete')
+            return count, rows
+
+        count, first = read_page(1)
+        results = list(first)
+        for page in range(2, (count + size - 1) // size + 1):
+            current, rows = read_page(page)
+            if current != count:
+                raise ValueError('ci_results_incomplete')
+            results.extend(rows)
+        if len({row['id'] for row in results}) != count:
             raise ValueError('ci_results_incomplete')
-        return rows
+        if count > size:
+            # Catch a shifted window or rerun while reading subsequent pages.
+            # Ignore unrelated metadata such as a repository's current stars.
+            fields = ('id', 'name', 'path', 'event', 'created_at', 'run_number', 'run_id',
+                      'run_attempt', 'head_sha', 'pull_requests', 'status', 'conclusion')
+            current, again = read_page(1)
+            if current != count or any(a.get(k) != b.get(k) for a, b in zip(first, again, strict=True) for k in fields):
+                raise ValueError('ci_results_incomplete')
+        return results
 
     def latest_run(self, data, since=None):
         runs = self.action_rows('?event=pull_request&head_sha='+data['head'], 'workflow_runs')
