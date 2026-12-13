@@ -128,6 +128,196 @@ class RelayTest(unittest.TestCase):
                           data={'head': 'a'*40, 'ci_run': 1, 'ci_attempt': 1, 'merge_intent': True})
         return jid
 
+    def supplement(self):
+        # A second connection can ingest while the controller holds its tick lock.
+        writer = Relay(self.config, self.native)
+        return writer.ingest({**self.event, 'type': 'followup', 'idempotency_key': 'two',
+                              'summary': 'also handle the next input'})
+
+    def assert_catching_up(self, jid):
+        job = self.relay.get(jid)
+        self.assertEqual((job['state'], job['phase']), ('queued', 'develop'))
+        self.assertEqual((job['version'], job['consumed_version']), (2, 1))
+        data = json.loads(job['data'])
+        self.assertTrue({'merge_sent', 'merge_intent', 'review_head', 'ci_run', 'ci_attempt',
+                         'jobs', 'ready_at', 'ci_selfheal'}.isdisjoint(data))
+        with self.relay.db() as db:
+            facts = [r[0] for r in db.execute('SELECT kind FROM facts WHERE job=?', (jid,))]
+        self.assertNotIn('ci.merge_sent', facts)
+        self.assertEqual(facts.count('events.catch_up'), 1)
+
+    def test_new_input_before_pending_merge_invalidates_the_old_review(self):
+        jid = self.pending_merge()
+        self.relay.change(jid, 'fixture', issue='issue', phase='review', data={
+            'pr': 11, 'head': 'a'*40, 'review_head': 'a'*40, 'merge_intent': True,
+            'ready_at': 1, 'ci_selfheal': True, 'ci_run': 4, 'ci_attempt': 2,
+            'jobs': {'quick': 'success'}, 'answers': [{'key': 'format'}],
+        })
+        self.assertEqual(self.supplement()['job'], jid)
+        with patch('ci_control.GitHubCI') as factory:
+            Relay(self.config, self.native).tick()
+            factory.return_value.progress.assert_not_called()
+        self.assert_catching_up(jid)
+        data = json.loads(self.relay.get(jid)['data'])
+        self.assertEqual((data['pr'], data['answers']), (11, [{'key': 'format'}]))
+        self.relay.tick()
+        latest = self.relay.get(jid)
+        self.assertEqual(latest['consumed_version'], 2)
+        updates = [args[2] for args in self.native.calls if args[0] == 'PUT']
+        self.assertEqual(len(updates), 1)
+        self.assertIn('also handle the next input', updates[0]['description'])
+        self.assertEqual(updates[0]['assignee_id'], 'developer')
+
+    def test_new_input_during_final_read_cannot_authorize_a_merge(self):
+        jid = self.pending_merge()
+
+        def on_read(*args, **kwargs):
+            self.assertEqual(self.supplement()['job'], jid)
+            return {'fact': 'ci.merge_send_required'}
+
+        with patch('ci_control.GitHubCI') as factory:
+            ci = factory.return_value
+            ci.progress.side_effect = on_read
+            self.relay.tick()
+            ci.merge.assert_not_called()
+        self.assert_catching_up(jid)
+
+    def test_same_input_during_final_read_preserves_the_valid_send(self):
+        jid = self.pending_merge()
+
+        def duplicate(*args, **kwargs):
+            other = Relay(self.config, self.native)
+            self.assertTrue(other.ingest(self.event)['duplicate'])
+            return {'fact': 'ci.merge_send_required'}
+
+        with patch('ci_control.GitHubCI') as factory:
+            ci = factory.return_value
+            ci.progress.side_effect = duplicate
+            self.relay.tick()
+            ci.merge.assert_called_once()
+        job = self.relay.get(jid)
+        self.assertEqual((job['version'], job['consumed_version']), (1, 1))
+        self.assertTrue(json.loads(job['data'])['merge_sent'])
+
+    def test_changed_projection_cannot_be_replaced_by_a_stale_merge_intent(self):
+        jid = self.pending_merge()
+
+        def invalidate(*args, **kwargs):
+            Relay(self.config, self.native).change(jid, 'fixture.stop', state='blocked')
+            return {'fact': 'ci.merge_send_required'}
+
+        with patch('ci_control.GitHubCI') as factory:
+            ci = factory.return_value
+            ci.progress.side_effect = invalidate
+            self.relay.tick()
+            ci.merge.assert_not_called()
+        self.assertEqual(self.relay.get(jid)['state'], 'blocked')
+
+    def test_review_cannot_consume_new_work_when_it_is_dispatched(self):
+        jid = self.new()
+        self.relay.change(jid, 'fixture', state='queued', phase='review', issue='issue',
+                          consumed_version=1, data={'base': 'b'*40, 'head': 'a'*40})
+        original_cli = self.native.cli
+
+        def cli(*args):
+            if args[:2] == ('issue', 'runs'):
+                self.supplement()
+            return original_cli(*args)
+
+        self.native.cli = cli
+        self.relay.tick()
+        self.assert_catching_up(jid)
+        self.assertEqual(self.native.calls, [('issue', 'runs', 'issue')])
+
+    def test_supplement_after_send_never_restarts_an_unknown_merge(self):
+        jid = self.pending_merge()
+
+        def lost(*args):
+            self.assertTrue(json.loads(self.relay.get(jid)['data'])['merge_sent'])
+            self.assertEqual(self.supplement()['job'], jid)
+            raise TimeoutError()
+
+        with patch('ci_control.GitHubCI') as factory:
+            ci = factory.return_value
+            ci.progress.side_effect = [{'fact': 'ci.merge_send_required'},
+                                       {'fact': 'ci.merge_uncertain', 'state': 'uncertain'}]
+            ci.merge.side_effect = lost
+            self.relay.tick()
+            Relay(self.config, self.native).tick()
+            self.relay.tick()
+            ci.merge.assert_called_once()
+            self.assertEqual(ci.progress.call_count, 2)
+            self.assertTrue(ci.progress.call_args.args[1]['merge_sent'])
+        job = self.relay.get(jid)
+        self.assertEqual((job['state'], job['version'], job['consumed_version']), ('uncertain', 2, 1))
+
+    def test_late_input_does_not_get_consumed_by_verification(self):
+        jid = self.new()
+        self.relay.change(jid, 'fixture', state='queued', phase='verify', issue='issue',
+                          consumed_version=1, data={'head': 'a'*40, 'merge_sent': True, 'merge_sha': 'c'*40})
+        self.supplement()
+        self.relay.tick()
+        job = self.relay.get(jid)
+        self.assertEqual((job['state'], job['consumed_version']), ('blocked', 1))
+        self.assertEqual(json.loads(job['data'])['blocked'], 'events_after_merge')
+        self.assertEqual(self.native.calls, [])
+
+    def test_confirmed_merge_with_changed_input_stays_on_original_job(self):
+        jid = self.pending_merge()
+        data = {'pr': 11, 'head': 'a'*40, 'review_head': 'a'*40,
+                'merge_sent': True, 'merge_intent': True}
+        self.relay.change(jid, 'fixture', state='ci', data=data)
+
+        def readback(*args):
+            self.assertEqual(self.supplement()['job'], jid)
+            return {'merged': True, 'merge_commit_sha': 'c'*40, 'head': {'sha': 'a'*40}}
+
+        with patch('ci_control.GitHubCI.read_pr', side_effect=readback), \
+                patch('ci_control.GitHubCI.deliver') as deliver, patch('ci_control.GitHubCI.merge') as merge:
+            self.relay.tick()
+            Relay(self.config, self.native).tick()
+            deliver.assert_not_called()
+            merge.assert_not_called()
+        job = self.relay.get(jid)
+        self.assertEqual((job['state'], job['version'], job['consumed_version']), ('blocked', 2, 1))
+        self.assertEqual(json.loads(job['data']), {
+            **data, 'merge_sha': 'c'*40, 'blocked': 'events_after_merge',
+        })
+        self.assertEqual(len(self.relay.status()['jobs']), 1)
+
+    def test_development_description_is_bounded_by_its_claimed_version(self):
+        jid = self.new()
+        original = self.relay.description
+
+        def later(job):
+            self.supplement()
+            return original(job)
+
+        self.relay.description = later
+        self.relay.tick()
+        description = next(call[2]['description'] for call in self.native.calls if call[0] == 'POST')
+        self.assertNotIn('also handle the next input', description)
+        latest = self.relay.get(jid)
+        self.assertEqual((latest['version'], latest['consumed_version']), (2, 1))
+        self.assertIn('also handle the next input', original(latest))
+
+    def test_failed_intent_log_rolls_back_projection_and_sends_nothing(self):
+        jid = self.pending_merge()
+        before = self.relay.get(jid)
+        original = self.relay.fact
+
+        def fail(db, kind, job, data):
+            if kind == 'ci.merge_sent':
+                raise RuntimeError('simulated interrupted commit')
+            return original(db, kind, job, data)
+
+        with patch.object(self.relay, 'fact', side_effect=fail), patch('ci_control.GitHubCI') as factory:
+            ci = factory.return_value
+            ci.progress.return_value = {'fact': 'ci.merge_send_required'}
+            self.relay.tick()
+            ci.merge.assert_not_called()
+        self.assertEqual(self.relay.get(jid), before)
+
     def test_restart_rechecks_before_sending_pending_merge(self):
         jid = self.pending_merge()
         with patch('ci_control.GitHubCI') as factory:
