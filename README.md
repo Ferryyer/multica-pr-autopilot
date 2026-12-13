@@ -195,15 +195,11 @@ SDK 测试只处理模拟回调，不启动真实连接。调用内部 SQLite �
 
 ### Standalone acceptance CI
 
-For the isolated `config/relay.example.json` flow, `ci_control.py` checks the PR number, head and pinned `main` commit on the pull request workflow. A draft needs a successful `quick` job. After review, all `required_jobs` must have unique names and complete successfully in the same fresh run and attempt. If a partial rerun carries over older jobs, rerun **all jobs** before resuming. Missing or ambiguous PR associations stop delivery for inspection.
-
-Each poll reads up to ten pages of 100 [workflow runs](https://docs.github.com/en/rest/actions/workflow-runs) and ten pages of 100 [jobs](https://docs.github.com/en/rest/actions/workflow-jobs). Each multi-page list adds one read of its first page to check for changes in order, attempt or status. Inconsistent counts, overlapping IDs, incomplete pages and more than 1,000 results per list stop delivery. GitHub can update a run after a read, even during pagination.
+For the isolated `config/relay.example.json` flow, `ci_control.py` checks the PR number, head and pinned `main` commit on the pull request workflow. A draft needs a successful `quick` job. After review, all `required_jobs` must have unique names and complete successfully in the same fresh run and attempt. If a partial rerun carries over older jobs, rerun **all jobs** before resuming. Missing or ambiguous associations and incomplete API pages (over 100 runs or jobs per query) stop delivery for inspection.
 
 The relay checks again before sending a merge and records the run and attempt in SQLite. After a lost response, it reads the PR and stops at `uncertain` if the merge is unconfirmed. Keep GitHub branch protections in place for changes between the final read and the merge.
 
 独立验收流程会核对 PR、提交和目标分支版本。草稿只要求快速检查，审查通过后，所有必需任务须在同一次完整运行中成功。若部分重跑混入旧任务，请重新运行全部任务再恢复。关联不明、同名任务或结果页不完整时需人工核实。合并回执丢失时只回读 PR，不重发合并请求。
-
-每次轮询分别读取最多 10 页工作流运行和 10 页任务，每页 100 条。列表超过一页时会额外回读一次首页，核对顺序、轮次与状态。单个列表超过 1,000 条、总数变化、记录 ID 重复或页面缺失时会停止交付。远端结果在翻页后仍可能变化，合并前会再次核对。
 
 #### Follow-up events / 补充要求
 
