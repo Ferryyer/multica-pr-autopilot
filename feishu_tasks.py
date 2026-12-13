@@ -2,6 +2,7 @@
 
 The SDK callback only persists. It never starts models or calls another service.
 """
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -47,9 +48,11 @@ class TaskIngress:
             ''')
         os.chmod(self.path,0o600)
 
+    @contextlib.contextmanager
     def db(self):
-        db=sqlite3.connect(self.path,timeout=3);db.row_factory=sqlite3.Row
-        return db
+        with contextlib.closing(sqlite3.connect(self.path, timeout=3)) as db, db:
+            db.row_factory = sqlite3.Row
+            yield db
 
     def accept(self,envelope):
         header,event=envelope.get('header') or {},envelope.get('event') or {}

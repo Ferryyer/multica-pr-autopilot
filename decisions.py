@@ -2,6 +2,7 @@
 
 No HTTP listener, extra WebSocket consumer, shell commands, or copied credentials.
 """
+import contextlib
 import datetime
 import html
 import json
@@ -141,10 +142,11 @@ class DecisionBridge:
             # Never replay a write whose process died before persisting its receipt.
             db.execute("UPDATE decisions SET state='uncertain', error='process_interrupted_during_write' WHERE state IN ('sending','applying')")
 
+    @contextlib.contextmanager
     def connect(self):
-        db = sqlite3.connect(self.db_path, timeout=3)
-        db.row_factory = sqlite3.Row
-        return db
+        with contextlib.closing(sqlite3.connect(self.db_path, timeout=3)) as db, db:
+            db.row_factory = sqlite3.Row
+            yield db
 
     def _api(self, method, path, data=None):
         cfg = json.loads((Path.home() / '.multica/profiles' / self.rules['profile'] / 'config.json').read_text())
@@ -221,7 +223,8 @@ class DecisionBridge:
         if issue['project_id'] not in self.config.get('relay_projects',[]) or not self.config.get('relay_config'):
             raise ValueError('relay_project_not_allowed')
         cfg=json.loads(Path(self.config['relay_config']).read_text())
-        with sqlite3.connect('file:'+str(Path(cfg['database']).resolve())+'?mode=ro',uri=True,timeout=3) as db:
+        uri = Path(cfg['database']).resolve().as_uri() + '?mode=ro'
+        with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=3)) as db:
             db.row_factory=sqlite3.Row
             job=db.execute('SELECT * FROM jobs WHERE id=?',(request['relay_job'],)).fetchone()
         if not job or job['issue']!=issue['id'] or job['state'] not in {'owner_preparing','owner_wait'}:

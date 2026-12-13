@@ -153,7 +153,10 @@ class IngressTest(unittest.TestCase):
         self.assertIn('TASK-100',self.sent[-1][1]['text'])
 
     def test_unknown_send_is_not_replayed_after_restart(self):
-        self.worker.accept(self.change('帮助'));self.worker.process(self.worker.db().execute('SELECT * FROM messages').fetchone())
+        self.worker.accept(self.change('帮助'))
+        with self.worker.db() as db:
+            message = db.execute('SELECT * FROM messages').fetchone()
+        self.worker.process(message)
         def timeout(*args):raise TimeoutError()
         self.worker.lark=timeout;self.worker.flush()
         self.assertEqual(self.worker.stats()['outbox'],{'uncertain':1})
