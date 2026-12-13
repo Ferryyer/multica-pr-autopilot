@@ -113,14 +113,14 @@ class TaskIngress:
             with self.db() as db:db.execute('INSERT OR IGNORE INTO tasks(job,root) VALUES(?,?)',(job,row['mid']))
         elif extra:
             original=self.task(extra[1])
-            if not original:
+            if not original or original['state'] in {'done','nothing','cancelled'}:
                 raise ValueError('original_active_task_not_found')
             result=self.relay.ingest({'source':self.config['source'],'type':'task.followup',
                 'object':original['lane'],'summary':extra[2].strip(),
                 'idempotency_key':self.config['app_id']+':'+row['mid'],
-                'origin':{'message_id':row['mid'],'chat_id':row['chat'],'event_id':row['event']}},
-                expected_job=original['id'])
-            job=result['job']
+                'origin':{'message_id':row['mid'],'chat_id':row['chat'],'event_id':row['event']}})
+            if result['job']!=original['id']:raise ValueError('supplement_must_keep_original_job')
+            job=original['id']
             self.outgoing('supplement',row['mid'],job,row['chat'],'已把补充并入 '+extra[1].upper()+'，不会另开任务。')
         elif status:
             with self.db() as db:

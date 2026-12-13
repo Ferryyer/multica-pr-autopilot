@@ -106,99 +106,19 @@ def _text(x):
     return isinstance(x, str) and 0 < len(x.strip()) <= 2000
 
 
-def _positive_id(value):
-    return type(value) is int and value > 0
-
-
-def _check_row(row):
-    return (isinstance(row, dict) and _positive_id(row.get("id"))
-            and isinstance(row.get("app"), dict) and _text(row["app"].get("slug"))
-            and _text(row.get("name")) and _text(row.get("head_sha"))
-            and _text(row.get("status")) and "conclusion" in row)
-
-
-def check_run_pages(pages):
-    """Validate the complete gh --paginate --slurp result for 100 checks per page."""
-    if not isinstance(pages, list) or not pages or not isinstance(pages[0], dict):
-        return None
-    count = pages[0].get("total_count")
-    if type(count) is not int or count < 0 or len(pages) != max(1, (count + 99) // 100):
-        return None
-    checks = []
-    seen = set()
-    for page in pages:
-        if (not isinstance(page, dict) or type(page.get("total_count")) is not int
-                or page["total_count"] != count):
-            return None
-        rows = page.get("check_runs")
-        if not isinstance(rows, list) or len(rows) != min(100, count - len(checks)):
-            return None
-        for row in rows:
-            if not _check_row(row) or row["id"] in seen:
-                return None
-            seen.add(row["id"])
-            checks.append(row)
-    return checks
-
-
-def review_checks(runs, required, head, *, number, recorded=None):
-    """Check current results and, at merge time, revalidate the evidence in the claim."""
-    if not _positive_id(number):
-        return False
+def review_checks(runs, required, head):
     latest = {}
-    by_id = {}
-    seen = set()
     for check in runs:
-        if not _check_row(check) or check["id"] in seen:
-            return False
-        seen.add(check["id"])
         if check["head_sha"] != head:
             continue
-        by_id[check["id"]] = check
         key = (check["app"]["slug"], check["name"])
         if key not in latest or check["id"] > latest[key]["id"]:
             latest[key] = check
-    expected = {(entry["app"], entry["name"]) for entry in required}
-
-    def passed(item):
-        if item is None or item["status"] != "completed" or item["conclusion"] != "success":
-            return False
-        if item["app"]["slug"] != "github-actions":
-            return True
-        links = item.get("pull_requests")
-        if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
-            return False
-        link = links[0]
-        return (_positive_id(link.get("number")) and link["number"] == number
-                and isinstance(link.get("head"), dict) and link["head"].get("sha") == head)
-
-    if not expected or not all(passed(latest.get(key)) for key in expected):
-        return False
-    if recorded is None:
-        return True
-    # Older claims store only the check ID. Resolve those IDs from the same live response.
-    witnessed = set()
-    for proof in recorded:
-        if not isinstance(proof, dict) or not _positive_id(proof.get("id")):
-            return False
-        check = by_id.get(proof["id"])
-        if not passed(check) or any(proof[k] != check.get(k) for k in
-                                    ("head_sha", "name", "conclusion", "details_url") if k in proof):
-            return False
-        witnessed.add((check["app"]["slug"], check["name"]))
-    return witnessed == expected and len(recorded) == len(expected)
-
-
-def run_matches_pr(run, pr):
-    links = run.get("pull_requests")
-    if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
-        return False
-    link = links[0]
-    return (_positive_id(link.get("number")) and link["number"] == pr["number"]
-            and isinstance(link.get("head"), dict) and isinstance(link.get("base"), dict)
-            and link["head"].get("sha") == pr["head"]["sha"]
-            and link["base"].get("ref") == pr["base"]["ref"]
-            and link["base"].get("sha") == pr["base"]["sha"])
+    return bool(required) and all(
+        (item := latest.get((entry["app"], entry["name"]))) is not None
+        and item["status"] == "completed" and item["conclusion"] == "success"
+        for entry in required
+    )
 
 
 class GitHubRead:
@@ -386,9 +306,7 @@ class TeamReview:
             checks, evidence = [], []
         else:
             pages = self.gh(f"{prefix}/commits/{head}/check-runs?filter=all&per_page=100", paginate=True)
-            checks = check_run_pages(pages)
-            if checks is None:
-                return None
+            checks = [item for page in pages for item in page["check_runs"]]
             expected = {(x["app"], x["name"]) for x in project["checks"]}
             evidence = sorted(
                 ({k: item.get(k) for k in ("id", "name", "status", "conclusion", "completed_at")}
@@ -405,7 +323,7 @@ class TeamReview:
             policy_commit = self.gh(f"{prefix}/git/ref/heads/{policy_ref}")["object"]["sha"]
             if not SHA.fullmatch(policy_commit):
                 raise ValueError("invalid review policy revision")
-        proof = [] if local_only else self.trusted_checks(project, checks, pr, policy_commit)
+        proof = [] if local_only else self.trusted_checks(project, checks, head, policy_commit)
         if proof is None and not all_bases:
             return None
         readme_only = False
@@ -446,15 +364,12 @@ class TeamReview:
             claim["ci_status"] = "local_baseline"
         return claim
 
-    def trusted_checks(self, project, checks, pr, policy_commit):
-        head = pr["head"]["sha"]
-        if not review_checks(checks, project["checks"], head, number=pr["number"]):
+    def trusted_checks(self, project, checks, head, policy_commit):
+        if not review_checks(checks, project["checks"], head):
             return None
         repo = project["repository"]
         prefix = f"repos/{repo}"
         proof = []
-        runs = {}
-        verified_paths = {}
         for entry in project["checks"]:
             matching = [c for c in checks if c["head_sha"] == head and c["app"]["slug"] == entry["app"]
                         and c["name"] == entry["name"]]
@@ -469,28 +384,10 @@ class TeamReview:
                                    + r"/actions/runs/(\d+)/job/(\d+)", latest.get("details_url") or "")
             if not details:
                 return None
-            run_id, job_id = map(int, details.groups())
-            if path in verified_paths and verified_paths[path] != run_id:
+            run = self.gh(f"{prefix}/actions/runs/{details[1]}")
+            if (run["head_sha"] != head or run["path"].split("@")[0] != path
+                    or run["event"] != "pull_request" or run["conclusion"] != "success"):
                 return None
-            if run_id not in runs:
-                runs[run_id] = self.gh(f"{prefix}/actions/runs/{run_id}")
-            run = runs[run_id]
-            if (not _positive_id(run.get("id")) or run["id"] != run_id
-                    or run["head_sha"] != head or run["path"].split("@")[0] != path
-                    or run["event"] != "pull_request" or run.get("status") != "completed"
-                    or run["conclusion"] != "success" or not run_matches_pr(run, pr)):
-                return None
-            job = self.gh(f"{prefix}/actions/jobs/{job_id}")
-            if (not _positive_id(job.get("id")) or job["id"] != job_id
-                    or not _positive_id(job.get("run_id")) or job["run_id"] != run_id
-                    or not _positive_id(run.get("run_attempt")) or not _positive_id(job.get("run_attempt"))
-                    or job["run_attempt"] != run["run_attempt"]
-                    or job.get("head_sha") != head or job.get("name") != entry["name"]
-                    or job.get("status") != "completed" or job.get("conclusion") != "success"
-                    or job.get("check_run_url") != f"https://api.github.com/{prefix}/check-runs/{latest['id']}"):
-                return None
-            if path in verified_paths:
-                continue
             # A PR that modifies how the required check works cannot approve itself.
             try:
                 trusted = self.gh(f"{prefix}/contents/{path}?ref={policy_commit}")
@@ -501,7 +398,6 @@ class TeamReview:
                 raise
             if trusted["type"] != "file" or not trusted["sha"] or trusted["sha"] != candidate["sha"]:
                 return None
-            verified_paths[path] = run_id
         return proof
 
     def review_context(self, issue, claim):

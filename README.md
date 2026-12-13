@@ -69,10 +69,6 @@ flowchart LR
 - Previews both direct conflicts against the target branch and pairwise/additional conflicts caused by earlier open PRs targeting the same base branch.
 
 ### 2. Bounded 2-Round Review + Automatic Handback (`team_review.py`, `review_evidence.py`, `review_notices.py`)
-- **CI evidence** — For GitHub Actions, the check and its workflow run must identify the same PR. Review verifies the base, head, trusted workflow file and job attempt. Jobs from one workflow must share a run. If the latest matching check belongs to a different PR or a partial rerun left older jobs, run the full workflow for the intended PR. Merge checks require the recorded successes to remain available alongside green current checks.
-- 团队审查会核对 GitHub Actions 的 PR 关联、目标版本、工作流文件和任务轮次。若同一提交的最新同名检查属于其他 PR，或部分重跑沿用了旧任务，请对目标 PR 完整重跑。合并时还要能查到原审查记录中的成功任务。
-- For commit checks, each page must report the same total. Missing rows, duplicate IDs or malformed pages pause review and merge. The notice service waits for a complete response before attributing a CI problem to a delivery. A consistent result still reflects the time of the read, and a later rerun can change it.
-- 提交检查的各页总数必须一致。缺行、编号重复或分页结构异常时暂停派审与合并。通知服务会等待完整数据，避免把读取异常报告为交付的 CI 问题。重新运行检查后，结果仍可能改变。
 - **Single-PR Claiming & Context Pinning**: Fetches PR `base`, `head`, and `policy` commits into a private bare mirror (`refs/autopilot-review/<claim>/{base,head,policy}`), hashes `REVIEW.md` and the frozen review context JSON, and verifies GitHub branch/PR alignment.
 - **Local Baseline Check**: Fast bare-repo preflight checking whitespace/conflict markers, oversized blobs/LFS pointers (> 10 MiB), private key headers, and configurable `restricted_paths` without burning cloud CI queries.
 - **Bounded Rework Loop**: Tracks prior blocking findings by stable ID across cycles. After **2** locally-fixable rework rounds (`REWORK_LIMIT = 2`), any remaining blockers trigger an automatic `review-handback` to the last human/agent pusher instead of looping infinitely.
@@ -194,61 +190,6 @@ checks use read-only file URIs, including for paths containing spaces, `#`, `?` 
 
 SDK 测试只处理模拟回调，不启动真实连接。调用内部 SQLite 接口时，请在 `with` 块内完成查询并取回结果。
 正常退出会提交，异常退出会回滚，随后关闭连接。跨库只读检查会对路径中的特殊字符转义。
-
-### Standalone acceptance CI
-
-For the isolated `config/relay.example.json` flow, `ci_control.py` checks the PR number, head and pinned `main` commit on the pull request workflow. A draft needs a successful `quick` job. After review, all `required_jobs` must have unique names and complete successfully in the same fresh run and attempt. If a partial rerun carries over older jobs, rerun **all jobs** before resuming. Missing or ambiguous PR associations stop delivery for inspection.
-
-Each poll reads up to ten pages of 100 [workflow runs](https://docs.github.com/en/rest/actions/workflow-runs) and ten pages of 100 [jobs](https://docs.github.com/en/rest/actions/workflow-jobs). Each multi-page list adds one read of its first page to check for changes in order, attempt or status. Inconsistent counts, overlapping IDs, incomplete pages and more than 1,000 results per list stop delivery. GitHub can update a run after a read, even during pagination.
-
-The relay checks again before sending a merge and records the run and attempt in SQLite. After a lost response, it reads the PR and stops at `uncertain` if the merge is unconfirmed. Keep GitHub branch protections in place for changes between the final read and the merge.
-
-独立验收流程会核对 PR、提交和目标分支版本。草稿只要求快速检查，审查通过后，所有必需任务须在同一次完整运行中成功。若部分重跑混入旧任务，请重新运行全部任务再恢复。关联不明、同名任务或结果页不完整时需人工核实。合并回执丢失时只回读 PR，不重发合并请求。
-
-每次轮询分别读取最多 10 页工作流运行和 10 页任务，每页 100 条。列表超过一页时会额外回读一次首页，核对顺序、轮次与状态。单个列表超过 1,000 条、总数变化、记录 ID 重复或页面缺失时会停止交付。远端结果在翻页后仍可能变化，合并前会再次核对。
-
-#### Finding the acceptance PR / 定位验收 PR
-
-Development records the acceptance branch together with its candidate and main commits. The
-controller checks open and closed PRs for the job marker, 100 per page, up to 1,000 entries.
-A full final page needs an extra probe. Multi-page reads recheck the first page. Duplicate
-numbers, a changed first page, conflicting markers, or a missing previously recorded PR stop
-the operation. For larger histories, reconcile the PR manually. A remote list can still
-change between requests.
-
-The marker must start the PR body on its own line. The detail response must confirm the same
-repository, acceptance branch, head and main commit. A matching open draft is reused. Creating
-a draft or returning an open PR to draft requires a committed `ci.pr_write_intent`. Only a
-confirmed draft readback advances to quick checks. If the write or readback is interrupted,
-inspect the recorded operation, job marker, branch and current PR before reconciling the
-`uncertain` job. A pending job from an older version without a recorded branch can reuse a
-confirmed draft but cannot issue an unconfirmed write automatically.
-
-开发回执会记录验收分支和两端提交。控制器按任务标记查找所有状态的 PR，单次最多检查
-1,000 条。多页时复查首页。超出上限、同一标记重复、分页冲突或原编号失去标记时停止。
-网络查询与远端操作之间仍可能发生变化。
-
-已有草稿需核对详情后复用。新建或转回草稿前，先提交 SQLite 写入意图，回读确认后才进入快检。
-若发送或回读中断，请按 `pr_write_intent`、分支、任务标记和实际 PR 状态人工核对。
-旧版未记录分支的待处理任务可复用核实后的草稿，不能自动重发结果不明的写入。
-
-#### Follow-up events / 补充要求
-
-Only development consumes a new event version. Before a review or verification dispatch and before the merge request, the controller compares the live SQLite job with the checked snapshot. A follow-up committed before the send marker invalidates the old verdict and CI evidence. The same job returns to development. Replaying an identical event has no effect on the version.
-
-Once the send marker commits, a later event cannot recall the request. The controller reads the PR back. An unconfirmed merge remains `uncertain`. For a confirmed merge with unprocessed input, inspect `events_after_merge` and the recorded merge SHA. The controller keeps the new input on the same job without issuing a second merge or reporting it as covered by the old verification.
-
-只有开发阶段接收新版本。审查、核验派发前和写入合并发送标记前，控制器在 SQLite 事务中比较任务快照。标记落盘前已写入的新要求会使旧审查和 CI 结果失效，原工单返回开发阶段。相同事件重复投递不会增加版本号。
-
-发送标记落盘后收到的补充无法撤回原请求。控制器先回读 PR。结果不明时停在 `uncertain`。若已合并且仍有未处理要求，检查 `events_after_merge` 和合并提交。补充仍归原任务，不重复合并，也不会用旧核验结果认定新要求已完成。
-
-A numbered Feishu follow-up is bound to the original job inside the ingestion transaction. A closed or replaced job cannot receive a new event or spawn a replacement through this path. An exact retry of a previously recorded event still resolves to its original job.
-
-A terminal issue update records an intent with the expected issue revision. The controller checks the returned issue ID, status, description and revision. If the reply is lost or inconsistent, inspect `finish_intent` on the `uncertain` job and reconcile the remote issue before deciding what remains. Check `events_after_finish` for a supplement during the write and `events_during_cancellation` for one during cancellation. Neither path automatically restarts development.
-
-带工单号的飞书补充只会写入原任务。任务已结束或被替换时，新的补充会被拒绝，不会另建任务。已经入库的同一事件重试会匹配原记录。
-
-远端关单前先记录拟写入的结果和工单修订号。回复丢失或字段不符时，检查 `uncertain` 任务中的 `finish_intent`，核对远端工单后再判断剩余工作。关单期间收到补充会标出 `events_after_finish`，取消期间收到补充会标出 `events_during_cancellation`。两种情况都不会自动重新派发。
 
 ---
 

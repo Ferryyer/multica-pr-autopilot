@@ -119,67 +119,13 @@ class Relay:
             row = db.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone()
             return dict(row) if row else None
 
-    def _write_change(self, db, jid, kind, fields):
-        db.execute('UPDATE jobs SET ' + ','.join(k + '=?' for k in fields) + ' WHERE id=?',
-                   (*[encoded(v) if k == 'data' else v for k, v in fields.items()], jid))
-        self.fact(db, kind, jid, fields)
-
     def change(self, jid, kind, **fields):
         with self.db() as db:
-            self._write_change(db, jid, kind, fields)
+            db.execute('UPDATE jobs SET ' + ','.join(k + '=?' for k in fields) + ' WHERE id=?',
+                       (*[encoded(v) if k == 'data' else v for k, v in fields.items()], jid))
+            self.fact(db, kind, jid, fields)
 
-    @staticmethod
-    def scope_change(job):
-        """Invalidate the old verdict without clearing evidence of a sent merge."""
-        data = json.loads(job['data'])
-        if data.get('finish_intent'):
-            return 'events.after_finish', {
-                'state': 'blocked', 'data': {**data, 'blocked': 'events_after_finish'},
-            }
-        if data.get('merge_sha'):
-            return 'events.after_merge', {
-                'state': 'blocked', 'data': {**data, 'blocked': 'events_after_merge'},
-            }
-        if data.get('merge_sent'):
-            return 'ci.merge_uncertain', {'state': 'uncertain', 'data': data}
-        for key in ('review_head', 'ready_at', 'merge_intent', 'ci_run', 'ci_attempt', 'jobs', 'ci_selfheal'):
-            data.pop(key, None)
-        return 'events.catch_up', {'state': 'queued', 'phase': 'develop', 'data': data}
-
-    def change_current(self, job, kind=None, **fields):
-        """Commit a step only for the same reviewed input and job snapshot."""
-        with self.db() as db:
-            # Serialize this short decision with ingest. No network calls under the lock.
-            db.execute('BEGIN IMMEDIATE')
-            live = db.execute('SELECT * FROM jobs WHERE id=?', (job['id'],)).fetchone()
-            if live is None:
-                return False
-            if any(value != job[key] for key, value in dict(live).items() if key != 'version'):
-                return False
-            if kind == 'dispatch.intent' and live['phase'] == 'develop':
-                # Only a developer can take responsibility for a new version.
-                fields['consumed_version'] = live['version']
-            elif live['version'] != live['consumed_version']:
-                if kind == 'job.finish_intent' and fields['data']['finish_intent']['outcome'] == 'cancelled':
-                    # Never auto-resume a cancellation to process a concurrent event.
-                    reason = 'events.during_cancellation'
-                    details = {**fields['data'], 'blocked': 'events_during_cancellation'}
-                    details.pop('finish_intent')
-                    updates = {'state': 'blocked', 'data': details}
-                elif kind == 'ci.pr_created':
-                    # Retain the confirmed PR number when a follow-up arrives during the send.
-                    reason, updates = self.scope_change({**dict(live), 'data': encoded(fields['data'])})
-                else:
-                    reason, updates = self.scope_change(live)
-                self._write_change(db, job['id'], reason, updates)
-                return False
-            if live['version'] != job['version'] or kind is None:
-                return False
-            self._write_change(db, job['id'], kind, fields)
-            return True
-
-    def ingest(self, event, *, expected_job=None):
-        """Attach a scoped follow-up only to its original active job."""
+    def ingest(self, event):
         for key in ('source', 'type', 'object', 'summary', 'idempotency_key'):
             if not isinstance(event.get(key), str) or not 0 < len(event[key]) <= 2000:
                 raise ValueError('invalid_event_' + key)
@@ -196,19 +142,13 @@ class Relay:
             if old:
                 if old['digest'] != digest:
                     raise ValueError('idempotency_conflict')
-                if expected_job is not None and old['job'] != expected_job:
-                    raise ValueError('supplement_must_keep_original_job')
                 self.fact(db, 'event.duplicate', old['job'], {'event':old['id']})
                 return {'event': old['id'], 'job': old['job'], 'duplicate': True}
             eid, jid = str(uuid.uuid4()), None
-            if expected_job is not None and (not rules or rules[0].get('paused')):
-                raise ValueError('original_active_task_not_found')
             if rules and not rules[0].get('paused'):
                 rule = rules[0]
                 oldjob = db.execute("SELECT * FROM jobs WHERE rule=? AND lane=? AND state NOT IN ('done','nothing','cancelled')",
                                     (rule['name'], event['object'])).fetchone()
-                if expected_job is not None and (not oldjob or oldjob['id'] != expected_job):
-                    raise ValueError('original_active_task_not_found')
                 if oldjob:
                     jid = oldjob['id']
                     db.execute('UPDATE jobs SET version=version+1 WHERE id=?', (jid,))
@@ -228,10 +168,7 @@ class Relay:
     def description(self, job):
         rule = self.rule(job)
         with self.db() as db:
-            # One event per version. A later append belongs to the next development pass.
-            events = [json.loads(r[0]) for r in db.execute(
-                'SELECT payload FROM events WHERE job=? ORDER BY rowid LIMIT ?', (job['id'], job['version'])
-            )]
+            events = [json.loads(r[0]) for r in db.execute('SELECT payload FROM events WHERE job=? ORDER BY rowid', (job['id'],))]
         phase = job['phase']
         data = json.loads(job['data'])
         instructions = rule['task']
@@ -278,9 +215,8 @@ class Relay:
             return self.change(job['id'], 'dispatch.active_conflict', state='uncertain')
         data = json.loads(job['data'])
         data['intent'] = {'before': [r['id'] for r in existing], 'agent': aid, 'retry': retry}
-        fields = {'state': 'dispatching', 'data': data, 'hops': job['hops'] + 1}
-        if not self.change_current(job, 'dispatch.intent', **fields):
-            return
+        self.change(job['id'], 'dispatch.intent', state='dispatching', data=data,
+                    consumed_version=job['version'], hops=job['hops'] + 1)
         description = self.description(job)
         # Intent is durable before crossing a network side-effect boundary.
         if not job['issue']:
@@ -357,10 +293,11 @@ class Relay:
                 self.change(job['id'], 'failure.owner_required', state='blocked', failures=count,
                             data={**data, 'failure': value})
             return
-        if outcome != 'cancelled' and job['version'] != job['consumed_version']:
-            return self.change_current(job)
         if outcome in {'cancelled', 'nothing'}:
             return self.finish(job, outcome, value['summary'])
+        if job['version'] != job['consumed_version']:
+            # Supplement arrived in flight: review it before delivering stale work.
+            return self.change(job['id'], 'events.catch_up', state='queued', phase='develop', data=data)
         if value.get('ask'):
             return self.request_owner(job,value['ask'][0])
         from ci_control import GitHubCI,MainAdvanced
@@ -374,10 +311,10 @@ class Relay:
                     'instruction':'上游 main 已前进。以最新 origin/main 为基准重新生成并推送当前分支提交，保留已完成的 demo 改动。允许同步与可信 origin/main 完全一致的其他跟踪文件，但不得自行改动它们。业务 diff 仍只能是两个允许的 demo 文件。原工作区全部跟踪文件须与新提交一致。保留本人已同意的格式决定，不重复提问；返回新 head。'}
                 return self.change(job['id'],'ci.returned_to_sync_main',state='queued',phase='develop',data=data)
             base = ci.git('rev-parse', 'origin/main')
-            for stale in ('review_head','ready_at','merge_intent','merge_sent','ci_run','ci_attempt','jobs','ci_selfheal'):
+            for stale in ('review_head','ready_at','merge_intent','merge_sent','ci_run','jobs','ci_selfheal'):
                 data.pop(stale,None)
-            data.update(head=head, base=base, pr_branch=ci.candidate_branch())
-            self.change_current(job, 'ci.pr_intent', state='pr_pending', data=data)
+            data.update(head=head, base=base)
+            self.change(job['id'], 'ci.pr_intent', state='pr_pending', data=data)
         elif job['phase'] == 'review':
             if value.get('head') != data['head'] or not isinstance(value.get('findings'), list):
                 return self.change(job['id'], 'review.invalid_head_or_findings', state='blocked')
@@ -435,18 +372,13 @@ class Relay:
 
     def poll_owner(self,job):
         data=json.loads(job['data'])
-        row = self.decision_row(job)
         if job['version']!=data['owner_version']:
-            if row and row['state'] in {'applying', 'uncertain'}:
-                return self.change(job['id'], 'decision.requires_reconcile', state='uncertain')
-            if row and row['state'] == 'applied' and row['action'] == 'reject':
-                return self.change(job['id'], 'events.during_cancellation', state='blocked',
-                                   data={**data, 'blocked': 'events_during_cancellation'})
             # A supplement invalidates the old question before another run can use it.
             issue=self.native.api('GET','/api/issues/'+job['issue'])
             self.native.api('PUT','/api/issues/'+job['issue'],{'expected_revision':issue['revision'],
                 'status':'in_progress','suppress_run':True})
             return self.change(job['id'],'decision.scope_changed',state='queued',data=data)
+        row=self.decision_row(job)
         if not row:return
         if row['state'] in {'stale','uncertain'}:
             return self.change(job['id'],'decision.requires_reconcile',state='uncertain')
@@ -460,7 +392,7 @@ class Relay:
                 'version':data['owner_version']}
         data['answers']=data.get('answers',[])+[answer]
         if row['action']=='reject':
-            return self.finish(job, 'cancelled', '本人在飞书拒绝本项提议，任务停止。', data=data)
+            return self.finish({**job,'data':encoded(data)},'cancelled','本人在飞书拒绝本项提议，任务停止。')
         self.change(job['id'],'decision.approved_resume_original',state='queued',data=data)
 
     def repair(self, jid, value, original_sha, explanation):
@@ -478,13 +410,10 @@ class Relay:
         self.accept_receipt(self.get(jid), {'id':job['run'],'status':'completed',
             'result':{'output':'```agent-autoloop\n'+encoded(value)+'\n```'}})
 
-    def finish(self, job, state, summary, *, data=None):
+    def finish(self, job, state, summary):
+        # Remote terminal update is idempotent and cannot start a run.
         issue = self.native.api('GET', '/api/issues/' + job['issue'])
-        if (not isinstance(issue, dict) or issue.get('id') != job['issue']
-                or type(issue.get('revision')) is not int or issue['revision'] < 1):
-            raise ValueError('terminal_update_invalid_issue_snapshot')
-        if data is None:
-            data = json.loads(job['data'])
+        data = json.loads(job['data'])
         original = issue.get('description') or ''
         marker = '\n\n## 控制器交付回执\n'
         conclusion = summary + '\n'
@@ -492,56 +421,12 @@ class Relay:
             conclusion += 'PR：' + data['pr_url'] + '\n'
         if data.get('merge_sha'):
             conclusion += '已核验合并版本：' + data['merge_sha'] + '\n'
-        update = {
-            'expected_revision': issue['revision'], 'suppress_run': True,
-            'status': 'done' if state in {'done', 'nothing'} else 'cancelled',
-            'description_base': original, 'description': original.split(marker)[0] + marker + conclusion,
-        }
-        intent = {'outcome': state, 'version': job['version'], 'summary': summary,
-                  'expected_revision': issue['revision']}
-        pending = {**data, 'finish_intent': intent}
-        # A crash after this commit must not cause a second terminal PUT.
-        if not self.change_current(job, 'job.finish_intent', state='uncertain', data=pending):
-            return
-        try:
-            response = self.native.api('PUT', '/api/issues/' + job['issue'], update)
-            changed = issue.get('status') != update['status'] or original != update['description']
-            if (not isinstance(response, dict) or response.get('id') != job['issue']
-                    or response.get('status') != update['status']
-                    or response.get('description') != update['description']
-                    or type(response.get('revision')) is not int
-                    or response['revision'] < issue['revision'] + int(changed)):
-                raise ValueError('terminal_update_unconfirmed')
-        except (OSError, ValueError, RuntimeError) as error:
-            with self.db() as db:
-                self.fact(db, 'job.finish_unconfirmed', job['id'], {'error_type': type(error).__name__})
-            return
-        claimed = {**job, 'state': 'uncertain', 'data': encoded(pending)}
-        self.change_current(claimed, 'job.' + state, state=state, data={**data, 'conclusion': summary})
-
-    def prepare_draft(self, job, ci, data):
-        """Match without writing, then claim one create or draft conversion."""
-        intent, pr = ci.prepare_pr(job, data)
-        claimed = job
-        if intent:
-            # An older pr_pending record has no proof that a previous send was not attempted.
-            if 'pr_branch' not in data or 'pr_write_intent' in data:
-                self.change_current(job, 'ci.pr_requires_reconcile', state='uncertain')
-                return
-            pending = {**data, 'pr_write_intent': intent}
-            if not self.change_current(job, 'ci.pr_write_intent', state='uncertain', data=pending):
-                return
-            claimed = {**job, 'state': 'uncertain', 'data': encoded(pending)}
-            try:
-                pr = ci.send_pr(job, data, intent)
-            except Exception as error:
-                # Keep the committed claim, even if response parsing or readback failed.
-                with self.db() as db:
-                    self.fact(db, 'ci.pr_unconfirmed', job['id'], {'error_type': type(error).__name__})
-                return
-        confirmed = {**data, 'pr': pr['number'], 'pr_url': pr['html_url']}
-        confirmed.pop('ready_at', None)
-        self.change_current(claimed, 'ci.pr_created', state='quick_check', data=confirmed)
+        self.native.api('PUT', '/api/issues/' + job['issue'], {'expected_revision': issue['revision'],
+            'status': 'done' if state in {'done','nothing'} else 'cancelled', 'suppress_run': True,
+            'description_base': original,
+            'description': original.split(marker)[0] + marker + conclusion})
+        self.change(job['id'], 'job.' + state, state=state,
+                    data={**json.loads(job['data']), 'conclusion': summary})
 
     def tick(self):
         # A process-wide lock covers side effects; DB transactions protect ingestion.
@@ -586,14 +471,6 @@ class Relay:
             for job in jobs:
                 try:
                     state = job['state']
-                    if job['version'] != job['consumed_version']:
-                        downstream = state in {'queued', 'retry'} and job['phase'] != 'develop'
-                        checking = state in {'pr_pending', 'quick_check', 'ci', 'merge_pending'}
-                        # A sent merge must be read back before handling a later event.
-                        readback = state in {'ci', 'merge_pending'} and json.loads(job['data']).get('merge_sent')
-                        if downstream or (checking and not readback):
-                            self.change_current(job)
-                            continue
                     if state in {'queued', 'retry'}:
                         # One lane at a time per configured group. Native runtime also enforces capacity.
                         latest = [self.get(x['id']) for x in jobs]
@@ -614,12 +491,21 @@ class Relay:
                         self.publish_question(job)
                     elif state == 'owner_wait':
                         self.poll_owner(job)
-                    elif state in {'pr_pending','quick_check','ci','merge_pending'}:
+                    elif state == 'merge_pending':
+                        from ci_control import GitHubCI
+                        ci = GitHubCI(self.rule(job), ROOT)
+                        data = json.loads(job['data'])
+                        self.change(job['id'], 'ci.merge_sent', state='ci', data={**data,'merge_sent':True})
+                        ci.merge(data)
+                    elif state in {'pr_pending','quick_check','ci'}:
                         from ci_control import GitHubCI
                         ci = GitHubCI(self.rule(job), ROOT)
                         data = json.loads(job['data'])
                         if state == 'pr_pending':
-                            self.prepare_draft(job, ci, data)
+                            pr = ci.ensure_pr(job, data)
+                            data.pop('ready_at',None)
+                            self.change(job['id'], 'ci.pr_created', state='quick_check',
+                                data={**data,'pr':pr['number'],'pr_url':pr['html_url']})
                         elif state == 'quick_check':
                             from ci_control import CIRejected
                             try:
@@ -631,26 +517,9 @@ class Relay:
                             if passed:
                                 self.change(job['id'], 'ci.quick_passed', state='queued', phase='review')
                         else:
-                            result = ci.progress(
-                                job, data, scope_current=lambda snapshot=job: (
-                                    self.get(snapshot['id'])['version'] == snapshot['consumed_version']
-                                )
-                            )
-                            if state == 'merge_pending' and result and result['fact'] == 'ci.merge_send_required':
-                                # Recheck after any delay or restart, then persist before the one permitted PUT.
-                                if data.get('merge_sent') or not self.change_current(
-                                    job, 'ci.merge_sent', state='ci', data={**data, 'merge_sent': True}
-                                ):
-                                    continue
-                                try:
-                                    ci.merge(data)
-                                except ValueError as error:
-                                    # A response decoding error also needs PR readback on the next tick.
-                                    raise RuntimeError('merge_response_unreadable') from error
-                            elif result:
+                            result = ci.progress(job, data)
+                            if result:
                                 self.change(job['id'], result.pop('fact'), **result)
-                            elif state == 'merge_pending':
-                                self.change(job['id'], 'ci.rechecking', state='ci')
                 except ValueError as error:
                     self.change(job['id'], 'validation.blocked', state='blocked',
                                 data={**json.loads(self.get(job['id'])['data']), 'blocked':str(error)})

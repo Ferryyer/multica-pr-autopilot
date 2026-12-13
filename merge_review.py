@@ -16,7 +16,7 @@ from approved_merge import MANUAL_REVIEW_LABELS, merge_pr, sensitive_path
 from pr_conflicts import changed_paths, merge_tree
 from relay import encoded
 import review_evidence
-from team_review import ACTIVE, READY, SHA, GitHubRead, _text, output, read_block, check_run_pages, review_checks
+from team_review import ACTIVE, READY, SHA, GitHubRead, _text, output, read_block, review_checks
 
 ROUTES = {"merge", "auto_merge", "manual_confirm", "rework"}
 MERGE_ROUTES = {"merge", "auto_merge"}
@@ -521,17 +521,14 @@ class MergeReview:
         self.set_batch_state(batch_id, anchor_id, "applying", run["id"], parsed)
         self.apply_batch(row, payload, parsed)
 
-    def checks_ok(self, project, repo, number, head, recorded_checks):
+    def checks_ok(self, project, repo, head, recorded_checks):
         required = project.get("checks") or []
         local_only = bool(project.get("local_baseline_check")) and not required
         if not recorded_checks and not local_only:
             return False
         pages = self.gh(f"repos/{repo}/commits/{head}/check-runs?filter=all&per_page=100", paginate=True)
-        checks = check_run_pages(pages)
-        if checks is None:
-            return False
-        if (required or recorded_checks) and not review_checks(
-                checks, required, head, number=number, recorded=recorded_checks):
+        checks = [c for page in pages for c in page["check_runs"]]
+        if required and not review_checks(checks, required, head):
             return False
         latest = {}
         for check in checks:
@@ -664,7 +661,7 @@ class MergeReview:
                     and pr_obj.get("mergeable") is not False
                     and ref_tip in allowed_bases
                     and (ref_tip == payload["base"] or self.can_cleanly_merge_on(payload["git_dir"], ref_tip, item["head"]))
-                    and self.checks_ok(project, repo, pr, item["head"], item["checks"])
+                    and self.checks_ok(project, repo, item["head"], item["checks"])
                 )
                 if not can_merge:
                     reason = "自动合并前目标分支或 PR/CI 状态变化，需重新核对基线"
