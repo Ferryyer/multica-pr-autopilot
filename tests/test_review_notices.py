@@ -99,9 +99,12 @@ class Tests(unittest.TestCase):
         }
         self.check = {"id": 1, "name": "full", "app": {"slug": "github-actions"}, "head_sha": HEAD,
                       "status": "in_progress", "conclusion": None,
+                      "pull_requests": [{"number": 5, "head": {"sha": HEAD}}],
                       "details_url": f"https://github.com/{REPO}/actions/runs/4/job/9"}
-        self.workflow_run = {"head_sha": HEAD, "event": "pull_request", "conclusion": "success",
-                             "path": CHECK["workflow"]}
+        self.workflow_run = {"id": 4, "run_attempt": 1, "status": "completed", "head_sha": HEAD,
+                             "event": "pull_request", "conclusion": "success", "path": CHECK["workflow"],
+                             "pull_requests": [{"number": 5, "head": {"sha": HEAD},
+                                                "base": {"ref": "main", "sha": BASE}}]}
         self.github = Mock(side_effect=self.github_response)
 
     def set_receipt(self, **overrides):
@@ -117,6 +120,10 @@ class Tests(unittest.TestCase):
             return [{"check_runs": [self.check]}]
         if route.endswith("/actions/runs/4"):
             return self.workflow_run
+        if route.endswith("/actions/jobs/9"):
+            return {"id": 9, "run_id": 4, "run_attempt": 1, "status": "completed", "head_sha": HEAD,
+                    "name": "full", "conclusion": "success",
+                    "check_run_url": f"https://api.github.com/repos/{REPO}/check-runs/1"}
         if route.startswith(f"repos/{REPO}/contents/{CHECK['workflow']}?ref="):
             return {"type": "file", "sha": BASE}
         self.fail(f"unexpected GitHub request {route}")
@@ -310,16 +317,16 @@ class Tests(unittest.TestCase):
         self.policy["status_notices"] = {"grace_seconds": 0}
         self.check.update(status="completed", conclusion="success")
         self.tick()
-        self.assertEqual(self.github.call_count, 5)
+        self.assertEqual(self.github.call_count, 6)
         self.now += 10
         self.tick()
-        self.assertEqual(self.github.call_count, 5)
+        self.assertEqual(self.github.call_count, 6)
         self.now += 290
         self.github.side_effect = TimeoutError(PRIVATE)
         self.tick()
         self.now += 10
         self.tick()
-        self.assertEqual(self.github.call_count, 6)
+        self.assertEqual(self.github.call_count, 7)
         self.assertEqual(self.native.post_attempts, 0)
         self.assertNotIn(PRIVATE, self.fact_data())
 
@@ -327,6 +334,13 @@ class Tests(unittest.TestCase):
         self.policy["status_notices"] = {"grace_seconds": 0}
         self.check.update(status="completed", conclusion="success")
         self.workflow_run["event"] = "push"
+        self.tick()
+        self.assert_notice("waiting_for_pr_or_ci", "必过 GitHub Actions")
+
+    def test_other_pull_request_success_does_not_suppress_ci_notice(self):
+        self.policy["status_notices"] = {"grace_seconds": 0}
+        self.check.update(status="completed", conclusion="success")
+        self.workflow_run["pull_requests"][0]["number"] += 1
         self.tick()
         self.assert_notice("waiting_for_pr_or_ci", "必过 GitHub Actions")
 
