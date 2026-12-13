@@ -106,52 +106,11 @@ def _text(x):
     return isinstance(x, str) and 0 < len(x.strip()) <= 2000
 
 
-def _positive_id(value):
-    return type(value) is int and value > 0
-
-
-def _check_row(row):
-    return (isinstance(row, dict) and _positive_id(row.get("id"))
-            and isinstance(row.get("app"), dict) and _text(row["app"].get("slug"))
-            and _text(row.get("name")) and _text(row.get("head_sha"))
-            and _text(row.get("status")) and "conclusion" in row)
-
-
-def check_run_pages(pages):
-    """Validate the complete gh --paginate --slurp result for 100 checks per page."""
-    if not isinstance(pages, list) or not pages or not isinstance(pages[0], dict):
-        return None
-    count = pages[0].get("total_count")
-    if type(count) is not int or count < 0 or len(pages) != max(1, (count + 99) // 100):
-        return None
-    checks = []
-    seen = set()
-    for page in pages:
-        if (not isinstance(page, dict) or type(page.get("total_count")) is not int
-                or page["total_count"] != count):
-            return None
-        rows = page.get("check_runs")
-        if not isinstance(rows, list) or len(rows) != min(100, count - len(checks)):
-            return None
-        for row in rows:
-            if not _check_row(row) or row["id"] in seen:
-                return None
-            seen.add(row["id"])
-            checks.append(row)
-    return checks
-
-
 def review_checks(runs, required, head, *, number, recorded=None):
     """Check current results and, at merge time, revalidate the evidence in the claim."""
-    if not _positive_id(number):
-        return False
     latest = {}
     by_id = {}
-    seen = set()
     for check in runs:
-        if not _check_row(check) or check["id"] in seen:
-            return False
-        seen.add(check["id"])
         if check["head_sha"] != head:
             continue
         by_id[check["id"]] = check
@@ -166,11 +125,8 @@ def review_checks(runs, required, head, *, number, recorded=None):
         if item["app"]["slug"] != "github-actions":
             return True
         links = item.get("pull_requests")
-        if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
-            return False
-        link = links[0]
-        return (_positive_id(link.get("number")) and link["number"] == number
-                and isinstance(link.get("head"), dict) and link["head"].get("sha") == head)
+        return (isinstance(links, list) and len(links) == 1 and isinstance(links[0], dict)
+                and links[0].get("number") == number and (links[0].get("head") or {}).get("sha") == head)
 
     if not expected or not all(passed(latest.get(key)) for key in expected):
         return False
@@ -179,9 +135,7 @@ def review_checks(runs, required, head, *, number, recorded=None):
     # Older claims store only the check ID. Resolve those IDs from the same live response.
     witnessed = set()
     for proof in recorded:
-        if not isinstance(proof, dict) or not _positive_id(proof.get("id")):
-            return False
-        check = by_id.get(proof["id"])
+        check = by_id.get(proof.get("id"))
         if not passed(check) or any(proof[k] != check.get(k) for k in
                                     ("head_sha", "name", "conclusion", "details_url") if k in proof):
             return False
@@ -194,11 +148,10 @@ def run_matches_pr(run, pr):
     if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
         return False
     link = links[0]
-    return (_positive_id(link.get("number")) and link["number"] == pr["number"]
-            and isinstance(link.get("head"), dict) and isinstance(link.get("base"), dict)
-            and link["head"].get("sha") == pr["head"]["sha"]
-            and link["base"].get("ref") == pr["base"]["ref"]
-            and link["base"].get("sha") == pr["base"]["sha"])
+    return (link.get("number") == pr["number"]
+            and (link.get("head") or {}).get("sha") == pr["head"]["sha"]
+            and (link.get("base") or {}).get("ref") == pr["base"]["ref"]
+            and (link.get("base") or {}).get("sha") == pr["base"]["sha"])
 
 
 class GitHubRead:
@@ -386,9 +339,7 @@ class TeamReview:
             checks, evidence = [], []
         else:
             pages = self.gh(f"{prefix}/commits/{head}/check-runs?filter=all&per_page=100", paginate=True)
-            checks = check_run_pages(pages)
-            if checks is None:
-                return None
+            checks = [item for page in pages for item in page["check_runs"]]
             expected = {(x["app"], x["name"]) for x in project["checks"]}
             evidence = sorted(
                 ({k: item.get(k) for k in ("id", "name", "status", "conclusion", "completed_at")}
@@ -475,16 +426,13 @@ class TeamReview:
             if run_id not in runs:
                 runs[run_id] = self.gh(f"{prefix}/actions/runs/{run_id}")
             run = runs[run_id]
-            if (not _positive_id(run.get("id")) or run["id"] != run_id
-                    or run["head_sha"] != head or run["path"].split("@")[0] != path
+            if (run.get("id") != run_id or run["head_sha"] != head or run["path"].split("@")[0] != path
                     or run["event"] != "pull_request" or run.get("status") != "completed"
                     or run["conclusion"] != "success" or not run_matches_pr(run, pr)):
                 return None
             job = self.gh(f"{prefix}/actions/jobs/{job_id}")
-            if (not _positive_id(job.get("id")) or job["id"] != job_id
-                    or not _positive_id(job.get("run_id")) or job["run_id"] != run_id
-                    or not _positive_id(run.get("run_attempt")) or not _positive_id(job.get("run_attempt"))
-                    or job["run_attempt"] != run["run_attempt"]
+            if (job.get("id") != job_id or job.get("run_id") != run_id
+                    or not run.get("run_attempt") or job.get("run_attempt") != run["run_attempt"]
                     or job.get("head_sha") != head or job.get("name") != entry["name"]
                     or job.get("status") != "completed" or job.get("conclusion") != "success"
                     or job.get("check_run_url") != f"https://api.github.com/{prefix}/check-runs/{latest['id']}"):

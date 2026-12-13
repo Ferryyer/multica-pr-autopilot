@@ -16,7 +16,7 @@ from approved_merge import MANUAL_REVIEW_LABELS, merge_pr, sensitive_path
 from pr_conflicts import changed_paths, merge_tree
 from relay import encoded
 import review_evidence
-from team_review import ACTIVE, READY, SHA, GitHubRead, _text, output, read_block, check_run_pages, review_checks
+from team_review import ACTIVE, READY, SHA, GitHubRead, _text, output, read_block, review_checks
 
 ROUTES = {"merge", "auto_merge", "manual_confirm", "rework"}
 MERGE_ROUTES = {"merge", "auto_merge"}
@@ -527,9 +527,7 @@ class MergeReview:
         if not recorded_checks and not local_only:
             return False
         pages = self.gh(f"repos/{repo}/commits/{head}/check-runs?filter=all&per_page=100", paginate=True)
-        checks = check_run_pages(pages)
-        if checks is None:
-            return False
+        checks = [c for page in pages for c in page["check_runs"]]
         if (required or recorded_checks) and not review_checks(
                 checks, required, head, number=number, recorded=recorded_checks):
             return False

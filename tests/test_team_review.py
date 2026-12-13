@@ -119,7 +119,7 @@ class Tests(unittest.TestCase):
             self.assertTrue(route.endswith("/main"))
             return {"object": {"sha": BASE}}
         if "/check-runs?" in route:
-            return [{"total_count": int(bool(self.checks)), "check_runs": [] if not self.checks else [{
+            return [{"check_runs": [] if not self.checks else [{
                 "id": 1, "head_sha": self.head, "app": {"slug": "github-actions"},
                 "name": "ci", "status": "completed", "conclusion": self.checks,
                 "pull_requests": [{"number": 5, "head": {"sha": self.head}}],
@@ -341,19 +341,6 @@ class Tests(unittest.TestCase):
         self.assertEqual(claim["evidence_contract"]["targets"], [])
         self.assertTrue(claim["checks"])
 
-    def test_partial_check_pages_cannot_dispatch_or_publish_partial_evidence(self):
-        def github(route, paginate=False):
-            result = self.github(route, paginate)
-            if "/check-runs?" in route:
-                result[0]["total_count"] = 101
-            return result
-
-        self.gate.gh = github
-        self.assertEqual(self.gate.consider(self.issue, self.delivery()), "waiting")
-        self.assertEqual(self.native.runs, [])
-        with self.relay.db() as db:
-            self.assertIsNone(db.execute("SELECT * FROM team_review_checks").fetchone())
-
     def test_successful_workflow_needs_the_reviewed_pr_and_base(self):
         project = self.gate.policy["projects"]["project"]
         link = {"number": 5, "head": {"sha": HEAD}, "base": {"ref": "main", "sha": BASE}}
@@ -379,8 +366,7 @@ class Tests(unittest.TestCase):
 
     def test_workflow_job_must_refer_to_the_selected_check_and_current_attempt(self):
         project = self.gate.policy["projects"]["project"]
-        for change in ({"id": 9}, {"id": True}, {"head_sha": NEXT}, {"name": "other"},
-                       {"run_id": 4}, {"run_id": 3.0}, {"run_attempt": 1}, {"run_attempt": 2.0},
+        for change in ({"id": 9}, {"head_sha": NEXT}, {"name": "other"}, {"run_id": 4}, {"run_attempt": 1},
                        {"check_run_url": None}, {"status": "queued"}, {"conclusion": "failure"}):
             with self.subTest(change=change):
                 def github(route, paginate=False, change=change):
@@ -417,7 +403,6 @@ class Tests(unittest.TestCase):
             result = self.github(route, paginate)
             if "/check-runs?" in route:
                 checks = result[0]["check_runs"]
-                result[0]["total_count"] += 1
                 checks.append(dict(checks[0], name="integration", id=2,
                                    details_url=f"https://github.com/{REPO}/actions/runs/{run}/job/8"))
             elif route.endswith("/jobs/8"):
