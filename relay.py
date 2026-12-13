@@ -132,10 +132,6 @@ class Relay:
     def scope_change(job):
         """Invalidate the old verdict without clearing evidence of a sent merge."""
         data = json.loads(job['data'])
-        if data.get('finish_intent'):
-            return 'events.after_finish', {
-                'state': 'blocked', 'data': {**data, 'blocked': 'events_after_finish'},
-            }
         if data.get('merge_sha'):
             return 'events.after_merge', {
                 'state': 'blocked', 'data': {**data, 'blocked': 'events_after_merge'},
@@ -160,14 +156,7 @@ class Relay:
                 # Only a developer can take responsibility for a new version.
                 fields['consumed_version'] = live['version']
             elif live['version'] != live['consumed_version']:
-                if kind == 'job.finish_intent' and fields['data']['finish_intent']['outcome'] == 'cancelled':
-                    # Never auto-resume a cancellation to process a concurrent event.
-                    reason = 'events.during_cancellation'
-                    details = {**fields['data'], 'blocked': 'events_during_cancellation'}
-                    details.pop('finish_intent')
-                    updates = {'state': 'blocked', 'data': details}
-                else:
-                    reason, updates = self.scope_change(live)
+                reason, updates = self.scope_change(live)
                 self._write_change(db, job['id'], reason, updates)
                 return False
             if live['version'] != job['version'] or kind is None:
@@ -175,8 +164,7 @@ class Relay:
             self._write_change(db, job['id'], kind, fields)
             return True
 
-    def ingest(self, event, *, expected_job=None):
-        """Attach a scoped follow-up only to its original active job."""
+    def ingest(self, event):
         for key in ('source', 'type', 'object', 'summary', 'idempotency_key'):
             if not isinstance(event.get(key), str) or not 0 < len(event[key]) <= 2000:
                 raise ValueError('invalid_event_' + key)
@@ -193,19 +181,13 @@ class Relay:
             if old:
                 if old['digest'] != digest:
                     raise ValueError('idempotency_conflict')
-                if expected_job is not None and old['job'] != expected_job:
-                    raise ValueError('supplement_must_keep_original_job')
                 self.fact(db, 'event.duplicate', old['job'], {'event':old['id']})
                 return {'event': old['id'], 'job': old['job'], 'duplicate': True}
             eid, jid = str(uuid.uuid4()), None
-            if expected_job is not None and (not rules or rules[0].get('paused')):
-                raise ValueError('original_active_task_not_found')
             if rules and not rules[0].get('paused'):
                 rule = rules[0]
                 oldjob = db.execute("SELECT * FROM jobs WHERE rule=? AND lane=? AND state NOT IN ('done','nothing','cancelled')",
                                     (rule['name'], event['object'])).fetchone()
-                if expected_job is not None and (not oldjob or oldjob['id'] != expected_job):
-                    raise ValueError('original_active_task_not_found')
                 if oldjob:
                     jid = oldjob['id']
                     db.execute('UPDATE jobs SET version=version+1 WHERE id=?', (jid,))
@@ -354,10 +336,10 @@ class Relay:
                 self.change(job['id'], 'failure.owner_required', state='blocked', failures=count,
                             data={**data, 'failure': value})
             return
-        if outcome != 'cancelled' and job['version'] != job['consumed_version']:
-            return self.change_current(job)
         if outcome in {'cancelled', 'nothing'}:
             return self.finish(job, outcome, value['summary'])
+        if job['version'] != job['consumed_version']:
+            return self.change_current(job)
         if value.get('ask'):
             return self.request_owner(job,value['ask'][0])
         from ci_control import GitHubCI,MainAdvanced
@@ -432,18 +414,13 @@ class Relay:
 
     def poll_owner(self,job):
         data=json.loads(job['data'])
-        row = self.decision_row(job)
         if job['version']!=data['owner_version']:
-            if row and row['state'] in {'applying', 'uncertain'}:
-                return self.change(job['id'], 'decision.requires_reconcile', state='uncertain')
-            if row and row['state'] == 'applied' and row['action'] == 'reject':
-                return self.change(job['id'], 'events.during_cancellation', state='blocked',
-                                   data={**data, 'blocked': 'events_during_cancellation'})
             # A supplement invalidates the old question before another run can use it.
             issue=self.native.api('GET','/api/issues/'+job['issue'])
             self.native.api('PUT','/api/issues/'+job['issue'],{'expected_revision':issue['revision'],
                 'status':'in_progress','suppress_run':True})
             return self.change(job['id'],'decision.scope_changed',state='queued',data=data)
+        row=self.decision_row(job)
         if not row:return
         if row['state'] in {'stale','uncertain'}:
             return self.change(job['id'],'decision.requires_reconcile',state='uncertain')
@@ -457,7 +434,7 @@ class Relay:
                 'version':data['owner_version']}
         data['answers']=data.get('answers',[])+[answer]
         if row['action']=='reject':
-            return self.finish(job, 'cancelled', '本人在飞书拒绝本项提议，任务停止。', data=data)
+            return self.finish({**job,'data':encoded(data)},'cancelled','本人在飞书拒绝本项提议，任务停止。')
         self.change(job['id'],'decision.approved_resume_original',state='queued',data=data)
 
     def repair(self, jid, value, original_sha, explanation):
@@ -475,13 +452,10 @@ class Relay:
         self.accept_receipt(self.get(jid), {'id':job['run'],'status':'completed',
             'result':{'output':'```agent-autoloop\n'+encoded(value)+'\n```'}})
 
-    def finish(self, job, state, summary, *, data=None):
+    def finish(self, job, state, summary):
+        # Remote terminal update is idempotent and cannot start a run.
         issue = self.native.api('GET', '/api/issues/' + job['issue'])
-        if (not isinstance(issue, dict) or issue.get('id') != job['issue']
-                or type(issue.get('revision')) is not int or issue['revision'] < 1):
-            raise ValueError('terminal_update_invalid_issue_snapshot')
-        if data is None:
-            data = json.loads(job['data'])
+        data = json.loads(job['data'])
         original = issue.get('description') or ''
         marker = '\n\n## 控制器交付回执\n'
         conclusion = summary + '\n'
@@ -489,32 +463,12 @@ class Relay:
             conclusion += 'PR：' + data['pr_url'] + '\n'
         if data.get('merge_sha'):
             conclusion += '已核验合并版本：' + data['merge_sha'] + '\n'
-        update = {
-            'expected_revision': issue['revision'], 'suppress_run': True,
-            'status': 'done' if state in {'done', 'nothing'} else 'cancelled',
-            'description_base': original, 'description': original.split(marker)[0] + marker + conclusion,
-        }
-        intent = {'outcome': state, 'version': job['version'], 'summary': summary,
-                  'expected_revision': issue['revision']}
-        pending = {**data, 'finish_intent': intent}
-        # A crash after this commit must not cause a second terminal PUT.
-        if not self.change_current(job, 'job.finish_intent', state='uncertain', data=pending):
-            return
-        try:
-            response = self.native.api('PUT', '/api/issues/' + job['issue'], update)
-            changed = issue.get('status') != update['status'] or original != update['description']
-            if (not isinstance(response, dict) or response.get('id') != job['issue']
-                    or response.get('status') != update['status']
-                    or response.get('description') != update['description']
-                    or type(response.get('revision')) is not int
-                    or response['revision'] < issue['revision'] + int(changed)):
-                raise ValueError('terminal_update_unconfirmed')
-        except (OSError, ValueError, RuntimeError) as error:
-            with self.db() as db:
-                self.fact(db, 'job.finish_unconfirmed', job['id'], {'error_type': type(error).__name__})
-            return
-        claimed = {**job, 'state': 'uncertain', 'data': encoded(pending)}
-        self.change_current(claimed, 'job.' + state, state=state, data={**data, 'conclusion': summary})
+        self.native.api('PUT', '/api/issues/' + job['issue'], {'expected_revision': issue['revision'],
+            'status': 'done' if state in {'done','nothing'} else 'cancelled', 'suppress_run': True,
+            'description_base': original,
+            'description': original.split(marker)[0] + marker + conclusion})
+        self.change(job['id'], 'job.' + state, state=state,
+                    data={**json.loads(job['data']), 'conclusion': summary})
 
     def tick(self):
         # A process-wide lock covers side effects; DB transactions protect ingestion.
