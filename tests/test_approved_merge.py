@@ -121,6 +121,7 @@ class Tests(unittest.TestCase):
         self.tips = {}
         self.merges = []
         self.check = {"id": 42, "app": {"slug": "github-actions"}, "name": "check", "head_sha": HEAD,
+                      "pull_requests": [{"number": 18, "head": {"sha": HEAD}}],
                       "status": "completed", "conclusion": "success"}
         self.add_review(ISSUE, 18, TARGET, checks=[{"id": 42}])
         self.lane = ApprovedMerge(self.relay, self.github, self.merge)
@@ -425,6 +426,18 @@ class Tests(unittest.TestCase):
             self.assertEqual(self.merges, [])
             self.native.events[ISSUE][0]["created_at"] = "2026-11-21T06:31:00Z"
             self.assertFalse(self.lane.checks_green({"checks": []}))
+
+    def test_recorded_success_cannot_move_to_another_name_or_app(self):
+        self.risk_mode("review_pass")
+        self.extra_checks = [dict(self.check, id=43)]
+        for change in ({"name": "extra"}, {"app": {"slug": "unrelated"}}, {"pull_requests": []},
+                       {"pull_requests": [{"number": 19, "head": {"sha": HEAD}}]}):
+            with self.subTest(change=change), patch.dict(self.check, change):
+                self.lane.tick()
+                self.assertEqual(self.merges, [])
+        # A newer success can coexist with the original, still-green reviewed check.
+        self.lane.tick()
+        self.assertEqual(self.merges, [18])
 
     def test_risk_classifier_handles_labels_size_renames_and_incomplete_pages(self):
         self.risk_mode()
