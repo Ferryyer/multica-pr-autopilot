@@ -166,6 +166,9 @@ class Relay:
                     details = {**fields['data'], 'blocked': 'events_during_cancellation'}
                     details.pop('finish_intent')
                     updates = {'state': 'blocked', 'data': details}
+                elif kind == 'ci.pr_created':
+                    # Retain the confirmed PR number when a follow-up arrives during the send.
+                    reason, updates = self.scope_change({**dict(live), 'data': encoded(fields['data'])})
                 else:
                     reason, updates = self.scope_change(live)
                 self._write_change(db, job['id'], reason, updates)
@@ -373,8 +376,8 @@ class Relay:
             base = ci.git('rev-parse', 'origin/main')
             for stale in ('review_head','ready_at','merge_intent','merge_sent','ci_run','ci_attempt','jobs','ci_selfheal'):
                 data.pop(stale,None)
-            data.update(head=head, base=base)
-            self.change(job['id'], 'ci.pr_intent', state='pr_pending', data=data)
+            data.update(head=head, base=base, pr_branch=ci.candidate_branch())
+            self.change_current(job, 'ci.pr_intent', state='pr_pending', data=data)
         elif job['phase'] == 'review':
             if value.get('head') != data['head'] or not isinstance(value.get('findings'), list):
                 return self.change(job['id'], 'review.invalid_head_or_findings', state='blocked')
@@ -515,6 +518,30 @@ class Relay:
         claimed = {**job, 'state': 'uncertain', 'data': encoded(pending)}
         self.change_current(claimed, 'job.' + state, state=state, data={**data, 'conclusion': summary})
 
+    def prepare_draft(self, job, ci, data):
+        """Match without writing, then claim one create or draft conversion."""
+        intent, pr = ci.prepare_pr(job, data)
+        claimed = job
+        if intent:
+            # An older pr_pending record has no proof that a previous send was not attempted.
+            if 'pr_branch' not in data or 'pr_write_intent' in data:
+                self.change_current(job, 'ci.pr_requires_reconcile', state='uncertain')
+                return
+            pending = {**data, 'pr_write_intent': intent}
+            if not self.change_current(job, 'ci.pr_write_intent', state='uncertain', data=pending):
+                return
+            claimed = {**job, 'state': 'uncertain', 'data': encoded(pending)}
+            try:
+                pr = ci.send_pr(job, data, intent)
+            except Exception as error:
+                # Keep the committed claim, even if response parsing or readback failed.
+                with self.db() as db:
+                    self.fact(db, 'ci.pr_unconfirmed', job['id'], {'error_type': type(error).__name__})
+                return
+        confirmed = {**data, 'pr': pr['number'], 'pr_url': pr['html_url']}
+        confirmed.pop('ready_at', None)
+        self.change_current(claimed, 'ci.pr_created', state='quick_check', data=confirmed)
+
     def tick(self):
         # A process-wide lock covers side effects; DB transactions protect ingestion.
         with self.path.with_suffix('.lock').open('a') as lock:
@@ -591,10 +618,7 @@ class Relay:
                         ci = GitHubCI(self.rule(job), ROOT)
                         data = json.loads(job['data'])
                         if state == 'pr_pending':
-                            pr = ci.ensure_pr(job, data)
-                            data.pop('ready_at',None)
-                            self.change(job['id'], 'ci.pr_created', state='quick_check',
-                                data={**data,'pr':pr['number'],'pr_url':pr['html_url']})
+                            self.prepare_draft(job, ci, data)
                         elif state == 'quick_check':
                             from ci_control import CIRejected
                             try:
