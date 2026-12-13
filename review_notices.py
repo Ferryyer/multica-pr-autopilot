@@ -249,7 +249,7 @@ class ReviewNotices:
         pages = self.gh(f"{prefix}/commits/{head}/check-runs?filter=all&per_page=100", paginate=True)
         checks = [check for page in pages for check in page["check_runs"]]
         # Use the controller's read-only CI proof check, which only needs self.gh.
-        return None if TeamReview.trusted_checks(self, project, checks, pr, base) else "ci"
+        return None if TeamReview.trusted_checks(self, project, checks, head, base) else "ci"
 
     @staticmethod
     def marker(key, reason):

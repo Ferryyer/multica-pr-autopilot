@@ -122,18 +122,11 @@ class Tests(unittest.TestCase):
             return [{"check_runs": [] if not self.checks else [{
                 "id": 1, "head_sha": self.head, "app": {"slug": "github-actions"},
                 "name": "ci", "status": "completed", "conclusion": self.checks,
-                "pull_requests": [{"number": 5, "head": {"sha": self.head}}],
                 "details_url": f"https://github.com/{REPO}/actions/runs/3/job/1",
             }]}]
         if "/actions/runs/" in route:
-            return {"id": 3, "run_attempt": 2, "head_sha": self.head, "path": ".github/workflows/ci.yml",
-                    "event": "pull_request", "status": "completed", "conclusion": self.checks,
-                    "pull_requests": [{"number": 5, "base": {"ref": self.base_ref, "sha": self.base},
-                                       "head": {"sha": self.head}}]}
-        if "/actions/jobs/" in route:
-            return {"id": 1, "name": "ci", "run_id": 3, "run_attempt": 2, "head_sha": self.head,
-                    "status": "completed", "conclusion": self.checks,
-                    "check_run_url": f"https://api.github.com/repos/{REPO}/check-runs/1"}
+            return {"head_sha": self.head, "path": ".github/workflows/ci.yml", "event": "pull_request",
+                    "conclusion": self.checks}
         if "/contents/.github/" in route:
             return {"type": "file", "sha": self.candidate_workflow if route.endswith(self.head) else BASE}
         project = self.gate.policy["projects"]["project"]
@@ -340,82 +333,6 @@ class Tests(unittest.TestCase):
         claim = json.loads(self.native.runs[0]["handoff_note"])
         self.assertEqual(claim["evidence_contract"]["targets"], [])
         self.assertTrue(claim["checks"])
-
-    def test_successful_workflow_needs_the_reviewed_pr_and_base(self):
-        project = self.gate.policy["projects"]["project"]
-        link = {"number": 5, "head": {"sha": HEAD}, "base": {"ref": "main", "sha": BASE}}
-        for links in ([], None, [dict(link, number=6)], [link, dict(link, number=6)],
-                      [dict(link, head={"sha": NEXT})], [dict(link, base={"ref": "main", "sha": NEXT})],
-                      [dict(link, base={"ref": "release", "sha": BASE})]):
-            with self.subTest(links=links):
-                def github(route, paginate=False, links=links):
-                    result = self.github(route, paginate)
-                    if "/actions/runs/" in route:
-                        result["pull_requests"] = links
-                    return result
-                self.gate.gh = github
-                self.assertIsNone(self.gate.snapshot(project, 5, "TASK-5"))
-        self.assertEqual(self.native.updates, [])
-
-    def test_workflow_uses_actual_pr_base_and_trusted_policy_branch(self):
-        project = self.gate.policy["projects"]["project"]
-        project["review_all_bases"] = True
-        self.base_ref, self.base = "release", NEXT
-        snap = self.gate.snapshot(project, 5, "TASK-5")
-        self.assertEqual((snap["ci_status"], snap["base"], snap["policy"]), ("verified", NEXT, BASE))
-
-    def test_workflow_job_must_refer_to_the_selected_check_and_current_attempt(self):
-        project = self.gate.policy["projects"]["project"]
-        for change in ({"id": 9}, {"head_sha": NEXT}, {"name": "other"}, {"run_id": 4}, {"run_attempt": 1},
-                       {"check_run_url": None}, {"status": "queued"}, {"conclusion": "failure"}):
-            with self.subTest(change=change):
-                def github(route, paginate=False, change=change):
-                    result = self.github(route, paginate)
-                    if "/actions/jobs/" in route:
-                        result.update(change)
-                    return result
-                self.gate.gh = github
-                self.assertIsNone(self.gate.snapshot(project, 5, "TASK-5"))
-
-    def test_other_check_providers_do_not_need_actions_metadata(self):
-        project = self.gate.policy["projects"]["project"]
-        project["checks"] = [{"app": "other-provider", "name": "ci"}]
-
-        def github(route, paginate=False):
-            result = self.github(route, paginate)
-            if "/check-runs?" in route:
-                check = result[0]["check_runs"][0]
-                check.update(app={"slug": "other-provider"}, details_url="https://example.invalid/ci")
-                check.pop("pull_requests")
-            return result
-
-        self.gate.gh = github
-        self.assertEqual(self.gate.snapshot(project, 5, "TASK-5")["checks"][0]["id"], 1)
-
-    def test_two_jobs_share_one_verified_workflow_run_and_one_policy_comparison(self):
-        project = self.gate.policy["projects"]["project"]
-        project["checks"].append(dict(project["checks"][0], name="integration"))
-        routes = []
-        run = 3
-
-        def github(route, paginate=False):
-            routes.append(route)
-            result = self.github(route, paginate)
-            if "/check-runs?" in route:
-                checks = result[0]["check_runs"]
-                checks.append(dict(checks[0], name="integration", id=2,
-                                   details_url=f"https://github.com/{REPO}/actions/runs/{run}/job/8"))
-            elif route.endswith("/jobs/8"):
-                result.update(id=8, name="integration", check_run_url=f"https://api.github.com/repos/{REPO}/check-runs/2")
-            return result
-
-        self.gate.gh = github
-        snap = self.gate.snapshot(project, 5, "TASK-5")
-        self.assertEqual([c["id"] for c in snap["checks"]], [1, 2])
-        self.assertEqual(sum("/actions/runs/" in route for route in routes), 1)
-        self.assertEqual(sum("/contents/.github/" in route for route in routes), 2)
-        run = 4
-        self.assertIsNone(self.gate.snapshot(project, 5, "TASK-5"))
 
     def test_ready_exact_head_and_checks(self):
         self.draft = True

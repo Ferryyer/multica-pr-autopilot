@@ -69,8 +69,6 @@ flowchart LR
 - Previews both direct conflicts against the target branch and pairwise/additional conflicts caused by earlier open PRs targeting the same base branch.
 
 ### 2. Bounded 2-Round Review + Automatic Handback (`team_review.py`, `review_evidence.py`, `review_notices.py`)
-- **CI evidence** — For GitHub Actions, the check and its workflow run must identify the same PR. Review verifies the base, head, trusted workflow file and job attempt. Jobs from one workflow must share a run. If the latest matching check belongs to a different PR or a partial rerun left older jobs, run the full workflow for the intended PR. Merge checks require the recorded successes to remain available alongside green current checks.
-- 团队审查会核对 GitHub Actions 的 PR 关联、目标版本、工作流文件和任务轮次。若同一提交的最新同名检查属于其他 PR，或部分重跑沿用了旧任务，请对目标 PR 完整重跑。合并时还要能查到原审查记录中的成功任务。
 - **Single-PR Claiming & Context Pinning**: Fetches PR `base`, `head`, and `policy` commits into a private bare mirror (`refs/autopilot-review/<claim>/{base,head,policy}`), hashes `REVIEW.md` and the frozen review context JSON, and verifies GitHub branch/PR alignment.
 - **Local Baseline Check**: Fast bare-repo preflight checking whitespace/conflict markers, oversized blobs/LFS pointers (> 10 MiB), private key headers, and configurable `restricted_paths` without burning cloud CI queries.
 - **Bounded Rework Loop**: Tracks prior blocking findings by stable ID across cycles. After **2** locally-fixable rework rounds (`REWORK_LIMIT = 2`), any remaining blockers trigger an automatic `review-handback` to the last human/agent pusher instead of looping infinitely.

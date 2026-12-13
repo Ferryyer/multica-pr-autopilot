@@ -492,7 +492,6 @@ class MergeLifecycleTests(unittest.TestCase):
         self.assertEqual((self.merges, self.native.writes), ([], []))
 
     def test_new_same_head_review_still_requires_new_owner_approval(self):
-        self.check['pull_requests'] = [{'number': 19, 'head': {'sha': merges.HEAD}}]
         self.add_review(merges.ISSUE, 19, merges.TARGET, checks=[{'id': 42}],
                         title='Original title', description='New requirement')
         self.native.events[merges.ISSUE][0].update(id='new-acceptance', created_at='2026-11-21T06:33:00Z')

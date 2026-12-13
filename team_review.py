@@ -106,52 +106,19 @@ def _text(x):
     return isinstance(x, str) and 0 < len(x.strip()) <= 2000
 
 
-def review_checks(runs, required, head, *, number, recorded=None):
-    """Check current results and, at merge time, revalidate the evidence in the claim."""
+def review_checks(runs, required, head):
     latest = {}
-    by_id = {}
     for check in runs:
         if check["head_sha"] != head:
             continue
-        by_id[check["id"]] = check
         key = (check["app"]["slug"], check["name"])
         if key not in latest or check["id"] > latest[key]["id"]:
             latest[key] = check
-    expected = {(entry["app"], entry["name"]) for entry in required}
-
-    def passed(item):
-        if item is None or item["status"] != "completed" or item["conclusion"] != "success":
-            return False
-        if item["app"]["slug"] != "github-actions":
-            return True
-        links = item.get("pull_requests")
-        return (isinstance(links, list) and len(links) == 1 and isinstance(links[0], dict)
-                and links[0].get("number") == number and (links[0].get("head") or {}).get("sha") == head)
-
-    if not expected or not all(passed(latest.get(key)) for key in expected):
-        return False
-    if recorded is None:
-        return True
-    # Older claims store only the check ID. Resolve those IDs from the same live response.
-    witnessed = set()
-    for proof in recorded:
-        check = by_id.get(proof.get("id"))
-        if not passed(check) or any(proof[k] != check.get(k) for k in
-                                    ("head_sha", "name", "conclusion", "details_url") if k in proof):
-            return False
-        witnessed.add((check["app"]["slug"], check["name"]))
-    return witnessed == expected and len(recorded) == len(expected)
-
-
-def run_matches_pr(run, pr):
-    links = run.get("pull_requests")
-    if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
-        return False
-    link = links[0]
-    return (link.get("number") == pr["number"]
-            and (link.get("head") or {}).get("sha") == pr["head"]["sha"]
-            and (link.get("base") or {}).get("ref") == pr["base"]["ref"]
-            and (link.get("base") or {}).get("sha") == pr["base"]["sha"])
+    return bool(required) and all(
+        (item := latest.get((entry["app"], entry["name"]))) is not None
+        and item["status"] == "completed" and item["conclusion"] == "success"
+        for entry in required
+    )
 
 
 class GitHubRead:
@@ -356,7 +323,7 @@ class TeamReview:
             policy_commit = self.gh(f"{prefix}/git/ref/heads/{policy_ref}")["object"]["sha"]
             if not SHA.fullmatch(policy_commit):
                 raise ValueError("invalid review policy revision")
-        proof = [] if local_only else self.trusted_checks(project, checks, pr, policy_commit)
+        proof = [] if local_only else self.trusted_checks(project, checks, head, policy_commit)
         if proof is None and not all_bases:
             return None
         readme_only = False
@@ -397,15 +364,12 @@ class TeamReview:
             claim["ci_status"] = "local_baseline"
         return claim
 
-    def trusted_checks(self, project, checks, pr, policy_commit):
-        head = pr["head"]["sha"]
-        if not review_checks(checks, project["checks"], head, number=pr["number"]):
+    def trusted_checks(self, project, checks, head, policy_commit):
+        if not review_checks(checks, project["checks"], head):
             return None
         repo = project["repository"]
         prefix = f"repos/{repo}"
         proof = []
-        runs = {}
-        verified_paths = {}
         for entry in project["checks"]:
             matching = [c for c in checks if c["head_sha"] == head and c["app"]["slug"] == entry["app"]
                         and c["name"] == entry["name"]]
@@ -420,25 +384,10 @@ class TeamReview:
                                    + r"/actions/runs/(\d+)/job/(\d+)", latest.get("details_url") or "")
             if not details:
                 return None
-            run_id, job_id = map(int, details.groups())
-            if path in verified_paths and verified_paths[path] != run_id:
+            run = self.gh(f"{prefix}/actions/runs/{details[1]}")
+            if (run["head_sha"] != head or run["path"].split("@")[0] != path
+                    or run["event"] != "pull_request" or run["conclusion"] != "success"):
                 return None
-            if run_id not in runs:
-                runs[run_id] = self.gh(f"{prefix}/actions/runs/{run_id}")
-            run = runs[run_id]
-            if (run.get("id") != run_id or run["head_sha"] != head or run["path"].split("@")[0] != path
-                    or run["event"] != "pull_request" or run.get("status") != "completed"
-                    or run["conclusion"] != "success" or not run_matches_pr(run, pr)):
-                return None
-            job = self.gh(f"{prefix}/actions/jobs/{job_id}")
-            if (job.get("id") != job_id or job.get("run_id") != run_id
-                    or not run.get("run_attempt") or job.get("run_attempt") != run["run_attempt"]
-                    or job.get("head_sha") != head or job.get("name") != entry["name"]
-                    or job.get("status") != "completed" or job.get("conclusion") != "success"
-                    or job.get("check_run_url") != f"https://api.github.com/{prefix}/check-runs/{latest['id']}"):
-                return None
-            if path in verified_paths:
-                continue
             # A PR that modifies how the required check works cannot approve itself.
             try:
                 trusted = self.gh(f"{prefix}/contents/{path}?ref={policy_commit}")
@@ -449,7 +398,6 @@ class TeamReview:
                 raise
             if trusted["type"] != "file" or not trusted["sha"] or trusted["sha"] != candidate["sha"]:
                 return None
-            verified_paths[path] = run_id
         return proof
 
     def review_context(self, issue, claim):

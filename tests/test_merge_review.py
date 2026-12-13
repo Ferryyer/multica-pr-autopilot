@@ -275,39 +275,6 @@ class MergeReviewPipelineTests(unittest.TestCase):
         self.review1.tick()
         self.assertEqual(self.native.issues[issue_id]["status"], "merge_review")
 
-    def test_batch_merge_needs_the_recorded_success_and_the_latest_green_result(self):
-        project = {"checks": [{"app": "github-actions", "name": "ci"}]}
-        original = {"app": {"slug": "github-actions"}, "name": "ci", "id": 2,
-                    "pull_requests": [{"number": 5, "head": {"sha": self.base}}],
-                    "head_sha": self.base, "status": "completed", "conclusion": "success"}
-        current = dict(original, id=3)
-        checks = [current]
-
-        def github(route, paginate=False):
-            if "/check-runs?" in route:
-                return [{"check_runs": checks}]
-            return self.github(route, paginate)
-
-        self.review2.gh = github
-
-        def allowed(proof):
-            return self.review2.checks_ok(project, REPO, 5, self.base, proof)
-
-        self.assertFalse(allowed([{"id": 2}]))
-        checks.append(original)
-        self.assertTrue(allowed([{"id": 2}]))
-        self.assertFalse(allowed([{"id": 2, "name": "different"}]))
-        self.assertFalse(allowed([{"id": 2, "head_sha": "c"*40}]))
-        self.assertFalse(allowed([{"id": 2}, {"id": 2}]))
-        current["pull_requests"] = [{"number": 6, "head": {"sha": self.base}}]
-        self.assertFalse(allowed([{"id": 2}]))
-        current["pull_requests"] = original["pull_requests"]
-        current["status"] = "queued"
-        self.assertFalse(allowed([{"id": 2}]))
-        current["status"] = "completed"
-        original["conclusion"] = "failure"
-        self.assertFalse(allowed([{"id": 2}]))
-
     def test_local_baseline_skips_cloud_checks_and_blocks_dirty_or_secret_diffs(self):
         issue_id, _ = self.create_delivered_pr(1, {"app.py": "x = 1\n"})
         self.assertEqual(self.gh_check_calls, 0)

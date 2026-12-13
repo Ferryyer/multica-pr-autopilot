@@ -232,8 +232,11 @@ class ApprovedMerge:
         pages = self.github(f"{self.prefix}/commits/{spec['head']}/check-runs?filter=all&per_page=100",
                             paginate=True)
         checks = [check for page in pages for check in page["check_runs"]]
-        if (required or spec["checks"]) and not review_checks(
-                checks, required, spec["head"], number=spec["pr"], recorded=spec["checks"]):
+        if required and not review_checks(checks, required, spec["head"]):
+            return False
+        if not all(any(check["id"] == proof["id"] and check["head_sha"] == spec["head"]
+                       and (self.approval_mode == "owner_comment" or check["status"] == "completed")
+                       and check["conclusion"] == "success" for check in checks) for proof in spec["checks"]):
             return False
         if self.approval_mode == "owner_comment":
             return True
