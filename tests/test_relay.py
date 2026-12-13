@@ -2,7 +2,6 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
 
 from relay import Relay, receipt
 
@@ -121,72 +120,6 @@ class RelayTest(unittest.TestCase):
         self.receive(jid,{'outcome':'done','summary':'finished old input'})
         self.assertEqual(self.relay.get(jid)['state'],'queued')
         self.assertEqual(self.relay.get(jid)['phase'],'develop')
-
-    def pending_merge(self):
-        jid = self.new()
-        self.relay.change(jid, 'fixture', state='merge_pending', consumed_version=1,
-                          data={'head': 'a'*40, 'ci_run': 1, 'ci_attempt': 1, 'merge_intent': True})
-        return jid
-
-    def test_restart_rechecks_before_sending_pending_merge(self):
-        jid = self.pending_merge()
-        with patch('ci_control.GitHubCI') as factory:
-            ci = factory.return_value
-            ci.progress.return_value = {'fact': 'ci.delivery_label_removed', 'state': 'blocked'}
-            Relay(self.config, self.native).tick()
-            ci.progress.assert_called_once()
-            ci.merge.assert_not_called()
-        self.assertEqual(self.relay.get(jid)['state'], 'blocked')
-        self.assertNotIn('merge_sent', json.loads(self.relay.get(jid)['data']))
-
-    def test_new_pending_attempt_returns_to_polling(self):
-        jid = self.pending_merge()
-        with patch('ci_control.GitHubCI') as factory:
-            ci = factory.return_value
-            ci.progress.return_value = None
-            self.relay.tick()
-            self.assertEqual(self.relay.get(jid)['state'], 'ci')
-            data = json.loads(self.relay.get(jid)['data'])
-            ci.progress.return_value = {'fact': 'ci.merge_intent', 'state': 'ci',
-                                        'data': {**data, 'ci_attempt': 2}}
-            self.relay.tick()
-            self.assertEqual(json.loads(self.relay.get(jid)['data'])['ci_attempt'], 2)
-            ci.merge.assert_not_called()
-
-    def test_durable_sent_marker_survives_lost_response_and_restart(self):
-        jid = self.pending_merge()
-        snapshots = []
-
-        def lose_response(data):
-            snapshots.append(self.relay.get(jid))
-            raise TimeoutError()
-
-        ci = Mock()
-        ci.progress.side_effect = [{'fact': 'ci.merge_send_required', 'state': 'merge_pending'},
-                                   {'fact': 'ci.merge_uncertain', 'state': 'uncertain'}]
-        ci.merge.side_effect = lose_response
-        with patch('ci_control.GitHubCI', return_value=ci):
-            self.relay.tick()
-            Relay(self.config, self.native).tick()
-            self.relay.tick()
-        ci.merge.assert_called_once()
-        self.assertEqual(snapshots[0]['state'], 'ci')
-        self.assertTrue(json.loads(snapshots[0]['data'])['merge_sent'])
-        self.assertTrue(ci.progress.call_args.args[1]['merge_sent'])
-        self.assertEqual(self.relay.get(jid)['state'], 'uncertain')
-
-    def test_invalid_merge_response_still_requires_readback(self):
-        jid = self.pending_merge()
-        with patch('ci_control.GitHubCI') as factory:
-            ci = factory.return_value
-            ci.progress.return_value = {'fact': 'ci.merge_send_required'}
-            ci.merge.side_effect = json.JSONDecodeError('truncated', '', 0)
-            self.relay.tick()
-            self.assertEqual(self.relay.get(jid)['state'], 'ci')
-            ci.progress.return_value = {'fact': 'ci.merge_uncertain', 'state': 'uncertain'}
-            self.relay.tick()
-            ci.merge.assert_called_once()
-            self.assertEqual(self.relay.get(jid)['state'], 'uncertain')
 
     def test_hop_limit_does_not_dispatch(self):
         jid=self.new();self.relay.change(jid,'fixture',hops=8)

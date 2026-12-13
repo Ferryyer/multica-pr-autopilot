@@ -191,14 +191,6 @@ checks use read-only file URIs, including for paths containing spaces, `#`, `?` 
 SDK 测试只处理模拟回调，不启动真实连接。调用内部 SQLite 接口时，请在 `with` 块内完成查询并取回结果。
 正常退出会提交，异常退出会回滚，随后关闭连接。跨库只读检查会对路径中的特殊字符转义。
 
-### Standalone acceptance CI
-
-For the isolated `config/relay.example.json` flow, `ci_control.py` checks the PR number, head and pinned `main` commit on the pull request workflow. A draft needs a successful `quick` job. After review, all `required_jobs` must have unique names and complete successfully in the same fresh run and attempt. If a partial rerun carries over older jobs, rerun **all jobs** before resuming. Missing or ambiguous associations and incomplete API pages (over 100 runs or jobs per query) stop delivery for inspection.
-
-The relay checks again before sending a merge and records the run and attempt in SQLite. After a lost response, it reads the PR and stops at `uncertain` if the merge is unconfirmed. Keep GitHub branch protections in place for changes between the final read and the merge.
-
-独立验收流程会核对 PR、提交和目标分支版本。草稿只要求快速检查，审查通过后，所有必需任务须在同一次完整运行中成功。若部分重跑混入旧任务，请重新运行全部任务再恢复。关联不明、同名任务或结果页不完整时需人工核实。合并回执丢失时只回读 PR，不重发合并请求。
-
 ---
 
 ## License

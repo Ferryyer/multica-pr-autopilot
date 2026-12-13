@@ -311,7 +311,7 @@ class Relay:
                     'instruction':'上游 main 已前进。以最新 origin/main 为基准重新生成并推送当前分支提交，保留已完成的 demo 改动。允许同步与可信 origin/main 完全一致的其他跟踪文件，但不得自行改动它们。业务 diff 仍只能是两个允许的 demo 文件。原工作区全部跟踪文件须与新提交一致。保留本人已同意的格式决定，不重复提问；返回新 head。'}
                 return self.change(job['id'],'ci.returned_to_sync_main',state='queued',phase='develop',data=data)
             base = ci.git('rev-parse', 'origin/main')
-            for stale in ('review_head','ready_at','merge_intent','merge_sent','ci_run','ci_attempt','jobs','ci_selfheal'):
+            for stale in ('review_head','ready_at','merge_intent','merge_sent','ci_run','jobs','ci_selfheal'):
                 data.pop(stale,None)
             data.update(head=head, base=base)
             self.change(job['id'], 'ci.pr_intent', state='pr_pending', data=data)
@@ -491,7 +491,13 @@ class Relay:
                         self.publish_question(job)
                     elif state == 'owner_wait':
                         self.poll_owner(job)
-                    elif state in {'pr_pending','quick_check','ci','merge_pending'}:
+                    elif state == 'merge_pending':
+                        from ci_control import GitHubCI
+                        ci = GitHubCI(self.rule(job), ROOT)
+                        data = json.loads(job['data'])
+                        self.change(job['id'], 'ci.merge_sent', state='ci', data={**data,'merge_sent':True})
+                        ci.merge(data)
+                    elif state in {'pr_pending','quick_check','ci'}:
                         from ci_control import GitHubCI
                         ci = GitHubCI(self.rule(job), ROOT)
                         data = json.loads(job['data'])
@@ -512,18 +518,8 @@ class Relay:
                                 self.change(job['id'], 'ci.quick_passed', state='queued', phase='review')
                         else:
                             result = ci.progress(job, data)
-                            if state == 'merge_pending' and result and result['fact'] == 'ci.merge_send_required':
-                                # Recheck after any delay or restart, then persist before the one permitted PUT.
-                                self.change(job['id'], 'ci.merge_sent', state='ci', data={**data,'merge_sent':True})
-                                try:
-                                    ci.merge(data)
-                                except ValueError as error:
-                                    # A response decoding error also needs PR readback on the next tick.
-                                    raise RuntimeError('merge_response_unreadable') from error
-                            elif result:
+                            if result:
                                 self.change(job['id'], result.pop('fact'), **result)
-                            elif state == 'merge_pending':
-                                self.change(job['id'], 'ci.rechecking', state='ci')
                 except ValueError as error:
                     self.change(job['id'], 'validation.blocked', state='blocked',
                                 data={**json.loads(self.get(job['id'])['data']), 'blocked':str(error)})

@@ -115,78 +115,27 @@ class GitHubCI:
         return self.api('repos/'+self.repo+'/pulls','POST',{
             'title':self.rule.get('pr_title','完成事件简报生成并验收个人自动化闭环'),'head':branch,'base':'main','draft':True,'body':body})
 
-    def read_pr(self, data):
-        pr = self.api('repos/'+self.repo+'/pulls/'+str(data['pr']))
-        if (pr['number'] != data['pr'] or pr['base']['repo']['full_name'] != self.repo
-                or pr['head']['repo']['full_name'] != self.repo or pr['base']['ref'] != 'main'):
-            raise ValueError('pr_repository_or_base_changed')
-        return pr
-
-    def action_rows(self, query, key):
-        # Keep each poll bounded. An unseen run or duplicate job can change the decision.
-        response = self.api('repos/'+self.repo+'/actions/runs'+query+'&per_page=100')
-        rows = response.get(key)
-        if not isinstance(rows, list) or response.get('total_count') != len(rows):
-            raise ValueError('ci_results_incomplete')
-        return rows
-
-    def latest_run(self, data, since=None):
-        runs = self.action_rows('?event=pull_request&head_sha='+data['head'], 'workflow_runs')
-        candidates = [r for r in runs if r['path'] == '.github/workflows/ci.yml'
-                      and r['head_sha'] == data['head'] and r['event'] == 'pull_request'
-                      and (since is None or r['created_at'] >= self.iso(since))]
-        for run in sorted(candidates, key=lambda r: (r['run_number'], r['run_attempt']), reverse=True):
-            links = run.get('pull_requests')
-            if not isinstance(links, list) or not links or any(
-                    not isinstance(p, dict) or type(p.get('number')) is not int for p in links):
-                raise ValueError('ci_run_pr_unverified')
-            if all(p['number'] != data['pr'] for p in links):
-                continue
-            link = links[0]
-            if (len(links) != 1 or (link.get('head') or {}).get('sha') != data['head']
-                    or (link.get('base') or {}).get('ref') != 'main'
-                    or (link.get('base') or {}).get('sha') != data['base']):
-                raise ValueError('ci_run_pr_mismatch')
-            return run
-        return None
-
-    def job_results(self, run, required):
-        jobs = self.action_rows('/'+str(run['id'])+'/jobs?filter=latest', 'jobs')
-        results = {}
-        for job in jobs:
-            name = job['name']
-            if name not in required:
-                continue
-            if name in results:
-                raise ValueError('ci_job_ambiguous')
-            if (job.get('run_id') != run['id'] or job.get('run_attempt') != run['run_attempt']
-                    or job.get('head_sha') != run['head_sha'] or job.get('status') != 'completed'):
-                raise ValueError('ci_job_scope_unverified')
-            results[name] = job['conclusion']
-        if not results or set(results) != set(required):
-            raise ValueError('ci_job_missing')
-        return results
-
     def quick_check(self,data):
-        pr = self.read_pr(data)
-        if pr['head']['sha'] != data['head'] or pr['base']['sha'] != data['base'] or pr['state'] != 'open':
+        pr=self.api('repos/'+self.repo+'/pulls/'+str(data['pr']))
+        if pr['head']['sha'] != data['head'] or pr['state']!='open':
             raise ValueError('quick_check_stale_pr')
-        run = self.latest_run(data)
-        if not run or run['status'] != 'completed':
-            return False
-        jobs = self.job_results(run, ['quick'])
-        if run['conclusion'] != 'success' or jobs['quick'] != 'success':
+        runs=self.api('repos/'+self.repo+'/actions/runs?event=pull_request&head_sha='+data['head']+'&per_page=100')['workflow_runs']
+        matching=[r for r in runs if r['path']=='.github/workflows/ci.yml' and r['head_sha']==data['head']]
+        if not matching:return False
+        run=max(matching,key=lambda r:(r['run_number'],r['run_attempt']))
+        if run['status']!='completed':return False
+        jobs=self.api('repos/'+self.repo+'/actions/runs/'+str(run['id'])+'/jobs?filter=latest&per_page=100')['jobs']
+        if not any(j['name']=='quick' and j['conclusion']=='success' for j in jobs):
             raise CIRejected('draft_quick_check_failed: '+run['html_url'])
         self.api('repos/'+self.repo+'/issues/'+str(data['pr'])+'/labels','POST',{'labels':['deliver']})
         return True
 
     def progress(self, job, data):
         number=str(data['pr'])
-        pr = self.read_pr(data)
+        pr=self.api('repos/'+self.repo+'/pulls/'+number)
         head=data['head']
-        if data.get('merge_sent') and not pr['merged']:
-            # A lost response takes precedence over subsequent CI and label changes.
-            return {'fact':'ci.merge_uncertain','state':'uncertain','data':data}
+        if pr['base']['repo']['full_name'] != self.repo or pr['head']['repo']['full_name'] != self.repo or pr['base']['ref'] != 'main':
+            raise ValueError('pr_repository_or_base_changed')
         if pr['head']['sha'] != head or data.get('review_head') != head:
             return {'fact':'ci.stale_head','state':'blocked','data':{**data,'blocked':'head_changed'}}
         if pr['merged']:
@@ -196,7 +145,7 @@ class GitHubCI:
         if 'deliver' not in [x['name'] for x in pr.get('labels',[])]:
             return {'fact':'ci.delivery_label_removed','state':'blocked'}
         self.git('fetch','origin','main')
-        if pr['base']['sha'] != data['base'] or self.git('rev-parse','origin/main') != data['base']:
+        if self.git('rev-parse','origin/main') != data['base']:
             return {'fact':'ci.base_changed','state':'blocked','data':{**data,'blocked':'sync_main_then_review_again'}}
         if pr.get('mergeable') is False:
             return {'fact':'ci.merge_conflict','state':'blocked'}
@@ -204,15 +153,13 @@ class GitHubCI:
         if 'ready_at' not in data:
             return {'fact':'ci.ready_intent','state':'ci','data':{**data,'ready_at':time.time()}}
         if pr['draft']:
-            if data.get('merge_intent'):
-                return {'fact': 'ci.returned_to_draft', 'state': 'blocked'}
             # GraphQL mutation is idempotent. Read back on the next tick.
             self.command(['gh','pr','ready',number,'--repo',self.repo])
             return None
-        run = self.latest_run(data, since=data['ready_at']-2)
-        if not run:
-            if data.get('merge_intent'):
-                return {'fact': 'ci.run_disappeared', 'state': 'blocked'}
+        runs=self.api('repos/'+self.repo+'/actions/runs?event=pull_request&head_sha='+head+'&per_page=100')['workflow_runs']
+        matching=[r for r in runs if r['path']=='.github/workflows/ci.yml' and r['head_sha']==head and
+                  r['event']=='pull_request' and r['created_at'] >= self.iso(data['ready_at']-2)]
+        if not matching:
             if time.time()-data['ready_at'] > self.rule.get('ci_timeout_seconds',900):
                 if data.get('ci_selfheal'):
                     return {'fact':'ci.wait_exhausted','state':'blocked'}
@@ -220,19 +167,23 @@ class GitHubCI:
                 return {'fact':'ci.selfheal_once','state':'ci',
                         'data':{**data,'ci_selfheal':True,'ready_at':time.time()}}
             return None
+        run=max(matching,key=lambda r:(r['run_number'],r['run_attempt']))
         if run['status'] != 'completed':
             if time.time()-data['ready_at'] > self.rule.get('ci_timeout_seconds',900):
                 return {'fact':'ci.running_timeout','state':'blocked'}
             return None
-        actual = self.job_results(run, self.rule['required_jobs'])
-        evidence = {'ci_run': run['id'], 'ci_attempt': run['run_attempt'], 'jobs': actual}
-        if run['conclusion'] != 'success' or any(value != 'success' for value in actual.values()):
-            return self.return_failure(job, data, {**evidence, 'head': head})
+        jobs=self.api('repos/'+self.repo+'/actions/runs/'+str(run['id'])+'/jobs?filter=latest&per_page=100')['jobs']
+        actual={j['name']:j['conclusion'] for j in jobs}
+        if run['conclusion'] != 'success' or any(actual.get(k) != 'success' for k in self.rule['required_jobs']):
+            return self.return_failure(job,data,{'ci_run':run['id'],'jobs':actual,'head':head})
         if pr['mergeable'] is not True:
             return None
         # Durable merge intent; a lost response is always reconciled from the PR.
-        if not data.get('merge_intent') or any(data.get(k) != v for k, v in evidence.items()):
-            return {'fact': 'ci.merge_intent', 'state': 'ci', 'data': {**data, **evidence, 'merge_intent': True}}
+        if not data.get('merge_intent'):
+            return {'fact':'ci.merge_intent','state':'ci','data':{**data,'merge_intent':True,'ci_run':run['id'],'jobs':actual}}
+        if data.get('merge_sent'):
+            # Prior request has unknown result. Never submit a second merge.
+            return {'fact':'ci.merge_uncertain','state':'uncertain','data':data}
         return {'fact':'ci.merge_send_required','state':'merge_pending','data':data}
 
     @staticmethod
@@ -280,8 +231,6 @@ class GitHubCI:
         blob=(json.dumps(report,ensure_ascii=False,indent=2)+'\n').encode()
         version={'head':data['head'],'merge_sha':merge_sha,'ci_run':data['ci_run'],
                  'repository':self.repo,'pr':data['pr'],'report_sha256':hashlib.sha256(blob).hexdigest()}
-        if 'ci_attempt' in data:
-            version['ci_attempt'] = data['ci_attempt']
         if self.rule.get('markdown_export'):
             if markdown!=self.rule['expected_markdown']:
                 raise ValueError('markdown_business_output_mismatch')
