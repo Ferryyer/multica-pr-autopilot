@@ -119,50 +119,11 @@ class Relay:
             row = db.execute('SELECT * FROM jobs WHERE id=?', (jid,)).fetchone()
             return dict(row) if row else None
 
-    def _write_change(self, db, jid, kind, fields):
-        db.execute('UPDATE jobs SET ' + ','.join(k + '=?' for k in fields) + ' WHERE id=?',
-                   (*[encoded(v) if k == 'data' else v for k, v in fields.items()], jid))
-        self.fact(db, kind, jid, fields)
-
     def change(self, jid, kind, **fields):
         with self.db() as db:
-            self._write_change(db, jid, kind, fields)
-
-    @staticmethod
-    def scope_change(job):
-        """Invalidate the old verdict without clearing evidence of a sent merge."""
-        data = json.loads(job['data'])
-        if data.get('merge_sha'):
-            return 'events.after_merge', {
-                'state': 'blocked', 'data': {**data, 'blocked': 'events_after_merge'},
-            }
-        if data.get('merge_sent'):
-            return 'ci.merge_uncertain', {'state': 'uncertain', 'data': data}
-        for key in ('review_head', 'ready_at', 'merge_intent', 'ci_run', 'ci_attempt', 'jobs', 'ci_selfheal'):
-            data.pop(key, None)
-        return 'events.catch_up', {'state': 'queued', 'phase': 'develop', 'data': data}
-
-    def change_current(self, job, kind=None, **fields):
-        """Commit a step only for the same reviewed input and job snapshot."""
-        with self.db() as db:
-            # Serialize this short decision with ingest. No network calls under the lock.
-            db.execute('BEGIN IMMEDIATE')
-            live = db.execute('SELECT * FROM jobs WHERE id=?', (job['id'],)).fetchone()
-            if live is None:
-                return False
-            if any(value != job[key] for key, value in dict(live).items() if key != 'version'):
-                return False
-            if kind == 'dispatch.intent' and live['phase'] == 'develop':
-                # Only a developer can take responsibility for a new version.
-                fields['consumed_version'] = live['version']
-            elif live['version'] != live['consumed_version']:
-                reason, updates = self.scope_change(live)
-                self._write_change(db, job['id'], reason, updates)
-                return False
-            if live['version'] != job['version'] or kind is None:
-                return False
-            self._write_change(db, job['id'], kind, fields)
-            return True
+            db.execute('UPDATE jobs SET ' + ','.join(k + '=?' for k in fields) + ' WHERE id=?',
+                       (*[encoded(v) if k == 'data' else v for k, v in fields.items()], jid))
+            self.fact(db, kind, jid, fields)
 
     def ingest(self, event):
         for key in ('source', 'type', 'object', 'summary', 'idempotency_key'):
@@ -207,10 +168,7 @@ class Relay:
     def description(self, job):
         rule = self.rule(job)
         with self.db() as db:
-            # One event per version. A later append belongs to the next development pass.
-            events = [json.loads(r[0]) for r in db.execute(
-                'SELECT payload FROM events WHERE job=? ORDER BY rowid LIMIT ?', (job['id'], job['version'])
-            )]
+            events = [json.loads(r[0]) for r in db.execute('SELECT payload FROM events WHERE job=? ORDER BY rowid', (job['id'],))]
         phase = job['phase']
         data = json.loads(job['data'])
         instructions = rule['task']
@@ -257,9 +215,8 @@ class Relay:
             return self.change(job['id'], 'dispatch.active_conflict', state='uncertain')
         data = json.loads(job['data'])
         data['intent'] = {'before': [r['id'] for r in existing], 'agent': aid, 'retry': retry}
-        fields = {'state': 'dispatching', 'data': data, 'hops': job['hops'] + 1}
-        if not self.change_current(job, 'dispatch.intent', **fields):
-            return
+        self.change(job['id'], 'dispatch.intent', state='dispatching', data=data,
+                    consumed_version=job['version'], hops=job['hops'] + 1)
         description = self.description(job)
         # Intent is durable before crossing a network side-effect boundary.
         if not job['issue']:
@@ -339,7 +296,8 @@ class Relay:
         if outcome in {'cancelled', 'nothing'}:
             return self.finish(job, outcome, value['summary'])
         if job['version'] != job['consumed_version']:
-            return self.change_current(job)
+            # Supplement arrived in flight: review it before delivering stale work.
+            return self.change(job['id'], 'events.catch_up', state='queued', phase='develop', data=data)
         if value.get('ask'):
             return self.request_owner(job,value['ask'][0])
         from ci_control import GitHubCI,MainAdvanced
@@ -513,14 +471,6 @@ class Relay:
             for job in jobs:
                 try:
                     state = job['state']
-                    if job['version'] != job['consumed_version']:
-                        downstream = state in {'queued', 'retry'} and job['phase'] != 'develop'
-                        checking = state in {'pr_pending', 'quick_check', 'ci', 'merge_pending'}
-                        # A sent merge must be read back before handling a later event.
-                        readback = state in {'ci', 'merge_pending'} and json.loads(job['data']).get('merge_sent')
-                        if downstream or (checking and not readback):
-                            self.change_current(job)
-                            continue
                     if state in {'queued', 'retry'}:
                         # One lane at a time per configured group. Native runtime also enforces capacity.
                         latest = [self.get(x['id']) for x in jobs]
@@ -561,17 +511,10 @@ class Relay:
                             if passed:
                                 self.change(job['id'], 'ci.quick_passed', state='queued', phase='review')
                         else:
-                            result = ci.progress(
-                                job, data, scope_current=lambda snapshot=job: (
-                                    self.get(snapshot['id'])['version'] == snapshot['consumed_version']
-                                )
-                            )
+                            result = ci.progress(job, data)
                             if state == 'merge_pending' and result and result['fact'] == 'ci.merge_send_required':
                                 # Recheck after any delay or restart, then persist before the one permitted PUT.
-                                if data.get('merge_sent') or not self.change_current(
-                                    job, 'ci.merge_sent', state='ci', data={**data, 'merge_sent': True}
-                                ):
-                                    continue
+                                self.change(job['id'], 'ci.merge_sent', state='ci', data={**data,'merge_sent':True})
                                 try:
                                     ci.merge(data)
                                 except ValueError as error:

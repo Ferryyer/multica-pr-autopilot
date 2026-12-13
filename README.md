@@ -201,16 +201,6 @@ The relay checks again before sending a merge and records the run and attempt in
 
 独立验收流程会核对 PR、提交和目标分支版本。草稿只要求快速检查，审查通过后，所有必需任务须在同一次完整运行中成功。若部分重跑混入旧任务，请重新运行全部任务再恢复。关联不明、同名任务或结果页不完整时需人工核实。合并回执丢失时只回读 PR，不重发合并请求。
 
-#### Follow-up events / 补充要求
-
-Only development consumes a new event version. Before a review or verification dispatch and before the merge request, the controller compares the live SQLite job with the checked snapshot. A follow-up committed before the send marker invalidates the old verdict and CI evidence. The same job returns to development. Replaying an identical event has no effect on the version.
-
-Once the send marker commits, a later event cannot recall the request. The controller reads the PR back. An unconfirmed merge remains `uncertain`. For a confirmed merge with unprocessed input, inspect `events_after_merge` and the recorded merge SHA. The controller keeps the new input on the same job without issuing a second merge or reporting it as covered by the old verification.
-
-只有开发阶段接收新版本。审查、核验派发前和写入合并发送标记前，控制器在 SQLite 事务中比较任务快照。标记落盘前已写入的新要求会使旧审查和 CI 结果失效，原工单返回开发阶段。相同事件重复投递不会增加版本号。
-
-发送标记落盘后收到的补充无法撤回原请求。控制器先回读 PR。结果不明时停在 `uncertain`。若已合并且仍有未处理要求，检查 `events_after_merge` 和合并提交。补充仍归原任务，不重复合并，也不会用旧核验结果认定新要求已完成。
-
 ---
 
 ## License

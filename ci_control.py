@@ -180,7 +180,7 @@ class GitHubCI:
         self.api('repos/'+self.repo+'/issues/'+str(data['pr'])+'/labels','POST',{'labels':['deliver']})
         return True
 
-    def progress(self, job, data, *, scope_current=None):
+    def progress(self, job, data):
         number=str(data['pr'])
         pr = self.read_pr(data)
         head=data['head']
@@ -190,10 +190,6 @@ class GitHubCI:
         if pr['head']['sha'] != head or data.get('review_head') != head:
             return {'fact':'ci.stale_head','state':'blocked','data':{**data,'blocked':'head_changed'}}
         if pr['merged']:
-            if (job.get('version') != job.get('consumed_version')
-                    or (scope_current is not None and not scope_current())):
-                return {'fact': 'events.after_merge', 'state': 'blocked',
-                        'data': {**data, 'merge_sha': pr['merge_commit_sha'], 'blocked': 'events_after_merge'}}
             return self.deliver(data,pr['merge_commit_sha'])
         if pr['state'] != 'open':
             return {'fact':'ci.pr_closed','state':'blocked'}
