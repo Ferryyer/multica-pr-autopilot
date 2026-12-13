@@ -83,6 +83,27 @@ class DecisionLoopTest(unittest.TestCase):
         self.apply('reject');self.relay.poll_owner(self.relay.get(self.jid))
         self.assertEqual(self.relay.get(self.jid)['state'],'cancelled')
 
+    def test_new_input_after_applied_rejection_cannot_reopen_the_issue(self):
+        self.apply('reject')
+        before = list(self.calls)
+        self.relay.ingest({'source': 'owner', 'type': 'new', 'object': 'object',
+                           'summary': 'late input', 'idempotency_key': 'late'})
+        self.relay.poll_owner(self.relay.get(self.jid))
+        self.assertEqual(self.issue['status'], 'cancelled')
+        self.assertEqual(self.calls, before)
+        self.assertEqual(self.relay.get(self.jid)['state'], 'blocked')
+
+    def test_late_input_never_overrides_an_unconfirmed_decision_write(self):
+        did = self.apply()
+        with self.bridge.connect() as db:
+            db.execute("UPDATE decisions SET state='uncertain' WHERE id=?", (did,))
+        before = list(self.calls)
+        self.relay.ingest({'source': 'owner', 'type': 'new', 'object': 'object',
+                           'summary': 'late input', 'idempotency_key': 'late'})
+        self.relay.poll_owner(self.relay.get(self.jid))
+        self.assertEqual(self.calls, before)
+        self.assertEqual(self.relay.get(self.jid)['state'], 'uncertain')
+
     def test_changed_event_version_invalidates_old_card(self):
         did=self.bridge.enqueue(self.issue)
         self.relay.ingest({'source':'owner','type':'new','object':'object','summary':'new scope','idempotency_key':'two'})
