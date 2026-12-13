@@ -407,7 +407,8 @@ class Relay:
 
     def decision_row(self, job):
         cfg=json.loads(Path(self.config['decision_config']).read_text())
-        with sqlite3.connect('file:'+str(Path(cfg['database']).resolve())+'?mode=ro',uri=True,timeout=3) as db:
+        uri = Path(cfg['database']).resolve().as_uri() + '?mode=ro'
+        with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=3)) as db:
             db.row_factory=sqlite3.Row
             request=json.loads(job['data'])['owner_request']
             row=db.execute('SELECT * FROM decisions WHERE issue_id=? AND request_key=?',

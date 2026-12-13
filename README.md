@@ -179,7 +179,19 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 python3 -m unittest discover -s demo -v
 ```
 
-> **Note**: Tests covering live Feishu SDK WebSocket frame handling (`tests/test_ws_cards.py`) skip automatically if `lark_oapi` is not installed in the active Python environment.
+The four SDK frame tests in `tests/test_ws_cards.py` use synthetic callbacks on isolated
+event loops and skip when `lark_oapi` is absent. They never start a live consumer.
+To check for unclosed database handles locally, run the controller tests with Python 3.13+
+and `-W always::ResourceWarning`.
+
+For integrations using the internal SQLite helpers, replace direct calls such as
+`worker.db().execute(...)` with a scoped transaction. Use `with worker.db() as db` or
+`with bridge.connect() as db`. Fetch any rows you need inside the block. The transaction
+commits on success or rolls back on error, then the connection closes. Cross-database
+checks use read-only file URIs, including for paths containing spaces, `#`, `?` or `%`.
+
+SDK 测试只处理模拟回调，不启动真实连接。调用内部 SQLite 接口时，请在 `with` 块内完成查询并取回结果。
+正常退出会提交，异常退出会回滚，随后关闭连接。跨库只读检查会对路径中的特殊字符转义。
 
 ### Standalone acceptance CI
 
