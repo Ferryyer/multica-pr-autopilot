@@ -10,7 +10,6 @@ from pathlib import Path
 import re
 import subprocess
 import time
-from urllib.parse import quote
 
 
 class CIRejected(ValueError):
@@ -92,127 +91,29 @@ class GitHubCI:
         if p.returncode:
             raise RuntimeError(p.stderr[:500])
 
-    def candidate_branch(self):
-        branch = self.git('branch', '--show-current')
-        if not branch.startswith('acceptance/') or not branch.removeprefix('acceptance/'):
-            raise ValueError('candidate_branch_not_allowed')
-        return branch
-
-    def marked_pr_number(self, marker, branch):
-        """Check the global job marker, including closed PRs and other branches."""
-        endpoint = f'repos/{self.repo}/pulls?state=all&sort=created&direction=desc&per_page=100'
-
-        def read_page(page):
-            rows = self.api(f'{endpoint}&page={page}')
-            if not isinstance(rows, list) or len(rows) > 100:
-                raise ValueError('pr_list_incomplete')
-            snapshot = []
-            for row in rows:
-                if (not isinstance(row, dict) or type(row.get('number')) is not int
-                        or row['number'] <= 0 or 'body' not in row
-                        or not isinstance(row['body'], (str, type(None)))
-                        or row.get('state') not in ('open', 'closed')):
-                    raise ValueError('pr_list_incomplete')
-                marked = marker in (row['body'] or '')
-                if row['state'] == 'open' and not marked:
-                    head = row.get('head')
-                    if not isinstance(head, dict) or not isinstance(head.get('ref'), str):
-                        raise ValueError('pr_list_incomplete')
-                    if head['ref'] == branch:
-                        repo = head.get('repo')
-                        if not isinstance(repo, dict) or not repo.get('full_name'):
-                            raise ValueError('pr_list_incomplete')
-                        if repo['full_name'] == self.repo:
-                            raise ValueError('pr_branch_already_in_use')
-                snapshot.append((row['number'], marked, row['state']))
-            return snapshot
-
-        seen, matches = set(), []
-        for page in range(1, 12):
-            rows = read_page(page)
-            if page == 1:
-                first = rows
-            if page == 11 and rows:
-                raise ValueError('pr_list_incomplete')
-            for number, marked, _ in rows:
-                if number in seen:
-                    raise ValueError('pr_list_incomplete')
-                seen.add(number)
-                if marked:
-                    matches.append(number)
-            if len(rows) < 100:
-                break
-        if page > 1 and read_page(1) != first:
-            raise ValueError('pr_list_changed')
-        if len(matches) > 1:
+    def ensure_pr(self, job, data):
+        marker='[relay-job:'+job['id']+']'
+        prs=self.api('repos/'+self.repo+'/pulls?state=all&per_page=100')
+        matches=[p for p in prs if marker in (p.get('body') or '')]
+        if len(matches)>1:
             raise ValueError('ambiguous_pr')
-        return matches[0] if matches else None
-
-    def managed_pr(self, job, data, number, branch):
-        """List responses omit merged. Validate the detail before a draft transition."""
-        if type(number) is not int or number <= 0:
-            raise ValueError('invalid_pr_number')
-        marker = '[relay-job:' + job['id'] + ']'
-        pr = self.api(f'repos/{self.repo}/pulls/{number}')
-        try:
-            if (type(pr['number']) is not int or pr['number'] != number
-                    or pr['state'] != 'open' or pr['merged'] is not False
-                    or type(pr['draft']) is not bool
-                    or not isinstance(pr['body'], str) or pr['body'].splitlines()[:1] != [marker]
-                    or pr['base']['repo']['full_name'] != self.repo or pr['base']['ref'] != 'main'
-                    or pr['base']['sha'] != data['base'] or pr['head']['repo']['full_name'] != self.repo
-                    or pr['head']['ref'] != branch or pr['head']['sha'] != data['head']
-                    or pr['html_url'] != f'https://github.com/{self.repo}/pull/{number}'):
-                raise ValueError('pr_identity_or_state_changed')
-        except (KeyError, TypeError) as exc:
-            raise ValueError('pr_identity_or_state_changed') from exc
-        return pr
-
-    def prepare_pr(self, job, data):
-        """Read and bind the candidate before the relay commits a write intent."""
-        branch = self.candidate_branch()
-        if branch != data.get('pr_branch', branch) or self.git('rev-parse', 'HEAD') != data['head']:
-            raise ValueError('pr_branch_changed')
-        number = self.marked_pr_number('[relay-job:' + job['id'] + ']', branch)
-        if 'pr' in data and (type(data['pr']) is not int or data['pr'] != number):
-            raise ValueError('pr_marker_or_number_changed')
-        intent = {'operation': 'create', 'repository': self.repo, 'branch': branch,
-                  'head': data['head'], 'base': data['base']}
-        if number is not None:
-            pr = self.managed_pr(job, data, number, branch)
-            if pr['draft']:
-                return None, pr
-            intent.update(operation='redraft', number=number)
-        else:
-            for ref, sha in ((branch, data['head']), ('main', data['base'])):
-                target = self.api(f'repos/{self.repo}/git/ref/heads/{quote(ref, safe="/")}')
-                if (not isinstance(target, dict) or target.get('ref') != 'refs/heads/' + ref
-                        or not isinstance(target.get('object'), dict)
-                        or target['object'].get('type') != 'commit' or target['object'].get('sha') != sha):
-                    raise ValueError('pr_ref_changed')
-        return intent, None
-
-    def send_pr(self, job, data, intent):
-        """One attempt only. A response is confirmed by a separate detail read."""
-        branch = intent['branch']
-        if intent['operation'] == 'redraft':
-            number = intent['number']
-            self.command(['gh', 'pr', 'ready', str(number), '--repo', self.repo, '--undo'])
-        elif intent['operation'] == 'create':
-            marker = '[relay-job:' + job['id'] + ']'
-            description = self.rule.get('pr_description', '实现个人事件简报生成，支持严重性别名、去重和确定性输出。')
-            result = self.api('repos/' + self.repo + '/pulls', 'POST', {
-                'title': self.rule.get('pr_title', '完成事件简报生成并验收个人自动化闭环'),
-                'head': branch, 'base': 'main', 'draft': True,
-                'body': marker + '\n\n' + description + '\n\n验证：独立 Multica 审查、GitHub Actions 快检与完整测试、合并后版本和报告核验。',
-            })
-            number = result['number']
-        else:
-            raise ValueError('unknown_pr_operation')
-        pr = self.managed_pr(job, data, number, branch)
-        if not pr['draft']:
-            raise ValueError('pr_draft_unconfirmed')
-        return pr
+        if matches:
+            pr=matches[0]
+            if pr['head']['sha'] != data['head']:
+                # New development commit: only the same trusted branch may advance.
+                branch=self.git('branch','--show-current')
+                if pr['head']['ref'] != branch:
+                    raise ValueError('pr_branch_changed')
+                pr=self.api('repos/'+self.repo+'/pulls/'+str(pr['number']))
+            if not pr['draft'] and not pr['merged']:
+                self.command(['gh','pr','ready',str(pr['number']),'--repo',self.repo,'--undo'])
+            return pr
+        branch=self.git('branch','--show-current')
+        if branch == 'main' or not branch.startswith('acceptance/'):
+            raise ValueError('candidate_branch_not_allowed')
+        body=marker+'\n\n'+self.rule.get('pr_description','实现个人事件简报生成，支持严重性别名、去重和确定性输出。')+'\n\n验证：独立 Multica 审查、GitHub Actions 快检与完整测试、合并后版本和报告核验。'
+        return self.api('repos/'+self.repo+'/pulls','POST',{
+            'title':self.rule.get('pr_title','完成事件简报生成并验收个人自动化闭环'),'head':branch,'base':'main','draft':True,'body':body})
 
     def read_pr(self, data):
         pr = self.api('repos/'+self.repo+'/pulls/'+str(data['pr']))

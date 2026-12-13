@@ -205,31 +205,6 @@ The relay checks again before sending a merge and records the run and attempt in
 
 每次轮询分别读取最多 10 页工作流运行和 10 页任务，每页 100 条。列表超过一页时会额外回读一次首页，核对顺序、轮次与状态。单个列表超过 1,000 条、总数变化、记录 ID 重复或页面缺失时会停止交付。远端结果在翻页后仍可能变化，合并前会再次核对。
 
-#### Finding the acceptance PR / 定位验收 PR
-
-Development records the acceptance branch together with its candidate and main commits. The
-controller checks open and closed PRs for the job marker, 100 per page, up to 1,000 entries.
-A full final page needs an extra probe. Multi-page reads recheck the first page. Duplicate
-numbers, a changed first page, conflicting markers, or a missing previously recorded PR stop
-the operation. For larger histories, reconcile the PR manually. A remote list can still
-change between requests.
-
-The marker must start the PR body on its own line. The detail response must confirm the same
-repository, acceptance branch, head and main commit. A matching open draft is reused. Creating
-a draft or returning an open PR to draft requires a committed `ci.pr_write_intent`. Only a
-confirmed draft readback advances to quick checks. If the write or readback is interrupted,
-inspect the recorded operation, job marker, branch and current PR before reconciling the
-`uncertain` job. A pending job from an older version without a recorded branch can reuse a
-confirmed draft but cannot issue an unconfirmed write automatically.
-
-开发回执会记录验收分支和两端提交。控制器按任务标记查找所有状态的 PR，单次最多检查
-1,000 条。多页时复查首页。超出上限、同一标记重复、分页冲突或原编号失去标记时停止。
-网络查询与远端操作之间仍可能发生变化。
-
-已有草稿需核对详情后复用。新建或转回草稿前，先提交 SQLite 写入意图，回读确认后才进入快检。
-若发送或回读中断，请按 `pr_write_intent`、分支、任务标记和实际 PR 状态人工核对。
-旧版未记录分支的待处理任务可复用核实后的草稿，不能自动重发结果不明的写入。
-
 #### Follow-up events / 补充要求
 
 Only development consumes a new event version. Before a review or verification dispatch and before the merge request, the controller compares the live SQLite job with the checked snapshot. A follow-up committed before the send marker invalidates the old verdict and CI evidence. The same job returns to development. Replaying an identical event has no effect on the version.
