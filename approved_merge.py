@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 import review_evidence
 
-from team_review import GitHubRead, READY, SHA, TeamReview, review_checks
+from team_review import GitHubRead, READY, SHA, TeamReview, check_run_pages, review_checks
 
 
 def merge_pr(route, head):
@@ -231,7 +231,9 @@ class ApprovedMerge:
             return True
         pages = self.github(f"{self.prefix}/commits/{spec['head']}/check-runs?filter=all&per_page=100",
                             paginate=True)
-        checks = [check for page in pages for check in page["check_runs"]]
+        checks = check_run_pages(pages)
+        if checks is None:
+            return False
         if (required or spec["checks"]) and not review_checks(
                 checks, required, spec["head"], number=spec["pr"], recorded=spec["checks"]):
             return False

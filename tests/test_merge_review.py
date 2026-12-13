@@ -208,7 +208,7 @@ class MergeReviewPipelineTests(unittest.TestCase):
     def github(self, route, paginate=False):
         if "/check-runs?" in route:
             self.gh_check_calls += 1
-            return [{"check_runs": []}]
+            return [{"total_count": 0, "check_runs": []}]
         if route.endswith("/status"):
             return {"total_count": 0, "state": "pending"}
         if "/git/ref/heads/" in route:
@@ -275,6 +275,20 @@ class MergeReviewPipelineTests(unittest.TestCase):
         self.review1.tick()
         self.assertEqual(self.native.issues[issue_id]["status"], "merge_review")
 
+    def test_batch_rejects_duplicate_or_incomplete_check_pages(self):
+        item = {"id": 2, "app": {"slug": "github-actions"}, "name": "ci",
+                "head_sha": self.base, "status": "completed", "conclusion": "success",
+                "pull_requests": [{"number": 5, "head": {"sha": self.base}}]}
+        project = {"checks": [{"app": "github-actions", "name": "ci"}]}
+        for pages in ([], [{"total_count": 101, "check_runs": [item]}],
+                      [{"total_count": 2, "check_runs": [item, item]}]):
+            with self.subTest(pages=len(pages)):
+                def github(route, paginate=False, pages=pages):
+                    self.assertIn("/check-runs?", route)
+                    return pages
+                self.review2.gh = github
+                self.assertFalse(self.review2.checks_ok(project, REPO, 5, self.base, [{"id": 2}]))
+
     def test_batch_merge_needs_the_recorded_success_and_the_latest_green_result(self):
         project = {"checks": [{"app": "github-actions", "name": "ci"}]}
         original = {"app": {"slug": "github-actions"}, "name": "ci", "id": 2,
@@ -285,7 +299,7 @@ class MergeReviewPipelineTests(unittest.TestCase):
 
         def github(route, paginate=False):
             if "/check-runs?" in route:
-                return [{"check_runs": checks}]
+                return [{"total_count": len(checks), "check_runs": checks}]
             return self.github(route, paginate)
 
         self.review2.gh = github

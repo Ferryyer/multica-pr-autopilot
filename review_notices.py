@@ -10,7 +10,7 @@ from urllib.parse import quote
 from uuid import UUID
 
 from relay import encoded
-from team_review import ACTIVE, READY, SHA, GitHubRead, TeamReview, handed_back, output, read_block
+from team_review import ACTIVE, READY, SHA, GitHubRead, TeamReview, check_run_pages, handed_back, output, read_block
 
 RETRY_SECONDS = 300
 TERMINAL = {"completed", "failed", "cancelled"}
@@ -247,7 +247,9 @@ class ReviewNotices:
                 ).fetchone()
             return "local_baseline" if rejected else None
         pages = self.gh(f"{prefix}/commits/{head}/check-runs?filter=all&per_page=100", paginate=True)
-        checks = [check for page in pages for check in page["check_runs"]]
+        checks = check_run_pages(pages)
+        if checks is None:
+            return None
         # Use the controller's read-only CI proof check, which only needs self.gh.
         return None if TeamReview.trusted_checks(self, project, checks, pr, base) else "ci"
 

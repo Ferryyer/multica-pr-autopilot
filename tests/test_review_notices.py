@@ -117,7 +117,7 @@ class Tests(unittest.TestCase):
             return self.pr
         if route.startswith(f"repos/{REPO}/commits/{HEAD}/check-runs?"):
             self.assertTrue(paginate)
-            return [{"check_runs": [self.check]}]
+            return [{"total_count": 1, "check_runs": [self.check]}]
         if route.endswith("/actions/runs/4"):
             return self.workflow_run
         if route.endswith("/actions/jobs/9"):
@@ -336,6 +336,20 @@ class Tests(unittest.TestCase):
         self.workflow_run["event"] = "push"
         self.tick()
         self.assert_notice("waiting_for_pr_or_ci", "必过 GitHub Actions")
+
+    def test_incomplete_check_results_do_not_generate_failure_notices(self):
+        self.policy["status_notices"] = {"grace_seconds": 0}
+
+        def incomplete(route, paginate=False):
+            result = self.github_response(route, paginate)
+            if "/check-runs?" in route:
+                result[0]["total_count"] = 101
+            return result
+
+        self.github.side_effect = incomplete
+        self.tick()
+        self.assertTrue(any("/check-runs?" in call.args[0] for call in self.github.call_args_list))
+        self.assertEqual(self.native.post_attempts, 0)
 
     def test_other_pull_request_success_does_not_suppress_ci_notice(self):
         self.policy["status_notices"] = {"grace_seconds": 0}
